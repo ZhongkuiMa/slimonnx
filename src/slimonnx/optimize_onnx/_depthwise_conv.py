@@ -88,6 +88,7 @@ def _fuse_depthwise_conv_bn_or_bn_depthwise_conv(
     - Each channel has its own ``1xkHxkW`` filter
 
     Fusion formulae:
+
     - DepthwiseConv->BN: ``new_weight = weight * gamma.reshape(-1, 1, 1, 1)``;
       ``new_bias = bias * gamma + beta``.
     - BN->DepthwiseConv: same ``new_weight``; ``new_bias = bias + beta``

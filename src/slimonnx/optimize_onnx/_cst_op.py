@@ -517,6 +517,7 @@ def _fuse_constant_nodes(
     """Trace the shape node and make it as a direct constant.
 
     Currently, there are the following cases:
+
     (1) We extract the shape to construct a constant tensor. We can make such
         constant tensor as a frozen initializer.
     (2) We extract the shape to reshape a tensor. We can make such shape as a frozen
