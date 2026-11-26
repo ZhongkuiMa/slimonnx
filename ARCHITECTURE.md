@@ -104,4 +104,4 @@ src/slimonnx/
 ## Related Documents
 
 - [README.md](README.md) -- usage and API
-- [../ARCHITECTURE.md](../ARCHITECTURE.md) -- rover_alpha system architecture
+- [../ARCHITECTURE.md](../ARCHITECTURE.md) -- POVA system architecture
