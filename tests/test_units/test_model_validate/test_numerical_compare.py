@@ -111,6 +111,13 @@ class TestMapInputsForModel2:
         assert np.array_equal(result["x"], inputs["in1"])
         assert np.array_equal(result["y"], inputs["in2"])
 
+    def test_rejects_different_input_counts(self):
+        """Reject positional input mapping when one model has fewer inputs."""
+        inputs = {"in1": np.array([1.0]), "in2": np.array([2.0])}
+
+        with pytest.raises(ValueError, match="input counts differ"):
+            _map_inputs_for_model2(inputs, ["in1", "in2"], ["x"])
+
 
 class TestCompareOutputs:
     """Test _compare_outputs function."""
@@ -182,6 +189,33 @@ class TestCompareOutputs:
         )
         assert match is False
         assert len(mismatches) > 0
+
+    @pytest.mark.parametrize(
+        ("output_names1", "output_names2"),
+        [
+            pytest.param(["out1", "out2"], ["out1"], id="second_model_missing_output"),
+            pytest.param(["out1"], ["out1", "out2"], id="first_model_missing_output"),
+        ],
+    )
+    def test_rejects_different_output_counts(self, output_names1, output_names2):
+        """Treat a missing declared output as a validation failure."""
+        outputs = {"out1": np.array([1.0]), "out2": np.array([2.0])}
+
+        match, max_diff, mismatches = _compare_outputs(
+            0,
+            outputs,
+            outputs,
+            output_names1,
+            output_names2,
+            rtol=1e-5,
+            atol=1e-6,
+        )
+
+        assert match is False
+        assert max_diff == 0.0
+        assert mismatches == [
+            f"Test 0: Output counts differ ({len(output_names1)} vs {len(output_names2)})"
+        ]
 
     def test_one_output_differs(self):
         """Test when one output differs among multiple."""

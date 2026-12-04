@@ -72,7 +72,7 @@ def run_onnx_inference(
 
     outputs = session.run(output_names, feed_dict)
 
-    return dict(zip(output_names, outputs, strict=False))  # pyright: ignore[reportReturnType]
+    return dict(zip(output_names, outputs, strict=True))  # pyright: ignore[reportReturnType]
 
 
 def _load_test_inputs_from_file(
@@ -162,9 +162,11 @@ def _map_inputs_for_model2(
     """
     if input_names1 == input_names2:
         return inputs
+    if len(input_names1) != len(input_names2):
+        raise ValueError(f"Model input counts differ: {len(input_names1)} vs {len(input_names2)}")
 
     inputs2 = {}
-    for name1, name2 in zip(input_names1, input_names2, strict=False):
+    for name1, name2 in zip(input_names1, input_names2, strict=True):
         if name1 in inputs:
             inputs2[name2] = inputs[name1]
         elif "input" in inputs and len(input_names2) == 1:
@@ -204,7 +206,14 @@ def _compare_outputs(
     max_diff = 0.0
     mismatches = []
 
-    for idx, (out1_name, out2_name) in enumerate(zip(output_names1, output_names2, strict=False)):
+    if len(output_names1) != len(output_names2):
+        return (
+            False,
+            max_diff,
+            [f"Test {i}: Output counts differ ({len(output_names1)} vs {len(output_names2)})"],
+        )
+
+    for idx, (out1_name, out2_name) in enumerate(zip(output_names1, output_names2, strict=True)):
         if out1_name not in outputs1 or out2_name not in outputs2:
             match = False
             mismatches.append(f"Test {i}: Output name mismatch ({out1_name} vs {out2_name})")
