@@ -76,6 +76,39 @@ class TestGenerateInputsFromBounds:
             assert np.all(values >= np.array([-10.0, -5.0, 0.0]))
             assert np.all(values <= np.array([10.0, 5.0, 1.0]))
 
+    def test_seed_reproduces_bound_samples(self):
+        """The same seed produces byte-identical validation samples."""
+        bounds = ([-1.0, -1.0], [1.0, 1.0])
+
+        first = generate_inputs_from_bounds(bounds, (2,), num_samples=3, seed=17)
+        second = generate_inputs_from_bounds(bounds, (2,), num_samples=3, seed=17)
+
+        assert all(
+            np.array_equal(left["input"], right["input"])
+            for left, right in zip(first, second, strict=True)
+        )
+
+    def test_preserves_requested_floating_dtype(self):
+        """Bounded samples use the model's floating-point dtype."""
+        samples = generate_inputs_from_bounds(
+            ([0.0], [1.0]),
+            (2, 3),
+            num_samples=1,
+            dtype=np.float64,
+        )
+
+        assert samples[0]["input"].dtype == np.float64
+
+    def test_rejects_non_floating_dtype(self):
+        """Continuous bounds do not silently create invalid integer feeds."""
+        with pytest.raises(ValueError, match="floating-point input"):
+            generate_inputs_from_bounds(
+                ([0.0], [1.0]),
+                (2,),
+                num_samples=1,
+                dtype=np.int64,
+            )
+
     def test_mismatched_bounds(self):
         """Test error when bounds have different lengths."""
         bounds = ([0.0], [1.0, 2.0])
@@ -259,7 +292,7 @@ class TestGenerateTestInputs:
         save(model, str(model_path))
 
         bounds = ([0.0, 0.0, 0.0], [1.0, 1.0, 1.0])
-        result = _generate_test_inputs(str(model_path), bounds, num_samples=2)
+        result = _generate_test_inputs(str(model_path), bounds, num_samples=2, seed=0)
         assert len(result) == 2
         assert all("input" in r for r in result)
 
@@ -272,9 +305,27 @@ class TestGenerateTestInputs:
         model_path = tmp_path / "model.onnx"
         save(model, str(model_path))
 
-        result = _generate_test_inputs(str(model_path), None, num_samples=2)
+        result = _generate_test_inputs(str(model_path), None, num_samples=2, seed=0)
         assert len(result) == 2
         assert all("input" in r or len(r) > 0 for r in result)
+
+    def test_bounds_reject_multiple_runtime_inputs(self, tmp_path):
+        """A single bounds pair cannot be guessed across multiple inputs."""
+        x = create_tensor_value_info("X", "float32", [2])
+        z = create_tensor_value_info("Z", "float32", [2])
+        y = create_tensor_value_info("Y", "float32", [2])
+        add = helper.make_node("Add", inputs=["X", "Z"], outputs=["Y"])
+        model = create_minimal_onnx_model([add], [x, z], [y])
+        model_path = tmp_path / "multi_input.onnx"
+        save(model, str(model_path))
+
+        with pytest.raises(ValueError, match="exactly one runtime input"):
+            _generate_test_inputs(
+                str(model_path),
+                ([0.0, 0.0], [1.0, 1.0]),
+                num_samples=1,
+                seed=0,
+            )
 
 
 class TestLoadTestInputsFromFile:

@@ -18,6 +18,8 @@ def generate_inputs_from_bounds(
     input_bounds: tuple[list[float], list[float]],
     input_shape: tuple[int, ...],
     num_samples: int = 5,
+    seed: int | None = 0,
+    dtype: np.dtype | type = np.float32,
 ) -> list[dict[str, np.ndarray]]:
     """Generate test inputs from lower/upper bounds.
 
@@ -27,6 +29,10 @@ def generate_inputs_from_bounds(
 
     :param num_samples: Number of input samples to generate.
 
+    :param seed: Seed for deterministic generation. ``None`` requests entropy.
+
+    :param dtype: Floating-point dtype required by the model input.
+
     :return: List of input dictionaries
     """
     lower_bounds, upper_bounds = input_bounds
@@ -34,12 +40,14 @@ def generate_inputs_from_bounds(
     if len(lower_bounds) != len(upper_bounds):
         raise ValueError("Lower and upper bounds must have same length")
 
+    dtype = np.dtype(dtype)
+    if not np.issubdtype(dtype, np.floating):
+        raise ValueError("input_bounds validation requires a floating-point input")
+
     inputs = []
-    rng = np.random.default_rng()
+    rng = np.random.default_rng(seed)
     for _ in range(num_samples):
-        sample = rng.uniform(low=lower_bounds, high=upper_bounds, size=input_shape).astype(
-            np.float32
-        )
+        sample = rng.uniform(low=lower_bounds, high=upper_bounds, size=input_shape).astype(dtype)
 
         inputs.append({"input": sample})
 
@@ -125,6 +133,7 @@ def _generate_test_inputs(
     model1_path: str,
     input_bounds: tuple[list[float], list[float]] | None,
     num_samples: int,
+    seed: int | None,
 ) -> list[dict[str, np.ndarray]]:
     """Generate test inputs from bounds or randomly.
 
@@ -134,15 +143,39 @@ def _generate_test_inputs(
 
     :param num_samples: Number of samples to generate.
 
+    :param seed: Seed for deterministic generation. ``None`` requests entropy.
+
     :return: List of input dictionaries
     """
     model = onnx.load(model1_path)
 
     if input_bounds is not None:
-        input_shape = tuple(d.dim_value for d in model.graph.input[0].type.tensor_type.shape.dim)
-        return generate_inputs_from_bounds(input_bounds, input_shape, num_samples)
+        initializer_names = {initializer.name for initializer in model.graph.initializer}
+        runtime_inputs = [
+            value for value in model.graph.input if value.name not in initializer_names
+        ]
+        if len(runtime_inputs) != 1:
+            raise ValueError("input_bounds validation requires exactly one runtime input")
+        input_shape = tuple(
+            dimension.dim_value for dimension in runtime_inputs[0].type.tensor_type.shape.dim
+        )
+        if not input_shape or any(dimension <= 0 for dimension in input_shape):
+            raise ValueError("input_bounds validation requires a fully static positive input shape")
+        try:
+            input_dtype = np.dtype(
+                onnx.helper.tensor_dtype_to_np_dtype(runtime_inputs[0].type.tensor_type.elem_type)
+            )
+        except (KeyError, TypeError, ValueError, RuntimeError) as error:
+            raise ValueError("input_bounds validation requires a supported input dtype") from error
+        return generate_inputs_from_bounds(
+            input_bounds,
+            input_shape,
+            num_samples,
+            seed,
+            input_dtype,
+        )
 
-    return utils.generate_random_inputs(model, num_samples)
+    return utils.generate_random_inputs(model, num_samples, seed)
 
 
 def _map_inputs_for_model2(
@@ -238,6 +271,7 @@ def compare_model_outputs(
     test_inputs: list[dict[str, np.ndarray]] | None = None,
     test_data_path: str | None = None,
     num_samples: int = 5,
+    seed: int | None = 0,
     rtol: float = 1e-5,
     atol: float = 1e-6,
 ) -> dict:
@@ -255,6 +289,8 @@ def compare_model_outputs(
 
     :param num_samples: Number of random samples if generating inputs.
 
+    :param seed: Seed for deterministic generated inputs. ``None`` requests entropy.
+
     :param rtol: Relative tolerance for comparison.
 
     :param atol: Absolute tolerance for comparison.
@@ -269,7 +305,7 @@ def compare_model_outputs(
         if test_data_path is not None:
             test_inputs = _load_test_inputs_from_file(test_data_path, num_samples)
         else:
-            test_inputs = _generate_test_inputs(model1_path, input_bounds, num_samples)
+            test_inputs = _generate_test_inputs(model1_path, input_bounds, num_samples, seed)
 
     session1 = ort.InferenceSession(model1_path, providers=["CPUExecutionProvider"])
     session2 = ort.InferenceSession(model2_path, providers=["CPUExecutionProvider"])

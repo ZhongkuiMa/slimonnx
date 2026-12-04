@@ -14,30 +14,13 @@ __all__ = [
 from pathlib import Path
 
 import numpy as np
-from onnx import ModelProto, NodeProto, TensorProto, ValueInfoProto
+from onnx import ModelProto, NodeProto, TensorProto, ValueInfoProto, helper
 from shapeonnx import (
     convert_constant_to_initializer,
     get_initializers,
     get_input_nodes,
     get_output_nodes,
 )
-
-# ONNX TensorProto element-type -> numpy dtype. Built once at import time so
-# generate_random_inputs() does not rebuild it per call. Keyed on the
-# TensorProto enum values to keep the source of truth at the ONNX spec.
-_TENSOR_PROTO_TO_NUMPY_DTYPE: dict[int, type] = {
-    TensorProto.FLOAT: np.float32,
-    TensorProto.UINT8: np.uint8,
-    TensorProto.INT8: np.int8,
-    TensorProto.INT32: np.int32,
-    TensorProto.INT64: np.int64,
-    TensorProto.FLOAT16: np.float16,
-    TensorProto.DOUBLE: np.float64,
-}
-
-# Floating-point numpy dtypes that get sampled from a standard normal
-# distribution; everything else gets uniform integer sampling.
-_FLOAT_NUMPY_DTYPES: frozenset[type] = frozenset({np.float16, np.float32, np.float64})
 
 
 def clear_onnx_docstring(model: ModelProto) -> ModelProto:
@@ -153,6 +136,7 @@ def get_next_nodes_mapping(nodes: list[NodeProto]) -> dict[str, list[str]]:
 def generate_random_inputs(
     model: ModelProto,
     num_samples: int = 1,
+    seed: int | None = 0,
 ) -> list[dict[str, np.ndarray]]:
     """Generate random inputs matching model signature.
 
@@ -160,10 +144,12 @@ def generate_random_inputs(
 
     :param num_samples: Number of input samples to generate.
 
+    :param seed: Seed for deterministic generation. ``None`` requests entropy.
+
     :return: List of input dictionaries
     """
     inputs_list = []
-    rng = np.random.default_rng()
+    rng = np.random.default_rng(seed)
     initializer_names = {init.name for init in model.graph.initializer}
 
     for _ in range(num_samples):
@@ -178,13 +164,30 @@ def generate_random_inputs(
                 for d in input_info.type.tensor_type.shape.dim
             )
             elem_type = input_info.type.tensor_type.elem_type
-            dtype = _TENSOR_PROTO_TO_NUMPY_DTYPE.get(elem_type, np.float32)
+            try:
+                dtype = np.dtype(helper.tensor_dtype_to_np_dtype(elem_type))
+            except (KeyError, TypeError, ValueError, RuntimeError) as error:
+                raise ValueError(
+                    f"Cannot generate validation input {input_info.name!r}: "
+                    f"unsupported ONNX tensor type {elem_type}"
+                ) from error
 
             input_array: np.ndarray
-            if dtype in _FLOAT_NUMPY_DTYPES:
-                input_array = rng.standard_normal(shape).astype(dtype)
-            else:
+            if np.issubdtype(dtype, np.bool_):
+                input_array = rng.integers(0, 2, size=shape).astype(dtype)
+            elif np.issubdtype(dtype, np.integer):
                 input_array = rng.integers(0, 10, size=shape).astype(dtype)
+            elif np.issubdtype(dtype, np.floating):
+                input_array = rng.standard_normal(shape).astype(dtype)
+            elif np.issubdtype(dtype, np.complexfloating):
+                input_array = (rng.standard_normal(shape) + 1j * rng.standard_normal(shape)).astype(
+                    dtype
+                )
+            else:
+                raise ValueError(
+                    f"Cannot generate validation input {input_info.name!r}: "
+                    f"unsupported numpy dtype {dtype}"
+                )
 
             input_dict[input_info.name] = input_array
 

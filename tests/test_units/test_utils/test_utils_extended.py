@@ -71,6 +71,11 @@ class TestGenerateRandomInputsExtended:
             pytest.param(TensorProto.INT64, np.int64, id="int64"),
             pytest.param(TensorProto.UINT8, np.uint8, id="uint8"),
             pytest.param(TensorProto.INT8, np.int8, id="int8"),
+            pytest.param(TensorProto.UINT16, np.uint16, id="uint16"),
+            pytest.param(TensorProto.INT16, np.int16, id="int16"),
+            pytest.param(TensorProto.UINT32, np.uint32, id="uint32"),
+            pytest.param(TensorProto.UINT64, np.uint64, id="uint64"),
+            pytest.param(TensorProto.BOOL, np.bool_, id="bool"),
         ],
     )
     def test_generate_typed_input(self, proto_dtype, np_dtype):
@@ -90,8 +95,8 @@ class TestGenerateRandomInputsExtended:
         assert result[0]["X"].dtype == np_dtype
         assert result[0]["X"].shape == (2, 3)
 
-    def test_generate_unknown_dtype_defaults_to_float32(self):
-        """Test that unknown dtype defaults to float32."""
+    def test_generate_unknown_dtype_fails_closed(self):
+        """An unknown dtype cannot silently become a float validation input."""
         # Create model with unknown dtype (999)
         graph = helper.make_graph(
             [helper.make_node("Identity", inputs=["X"], outputs=["Y"])],
@@ -101,12 +106,25 @@ class TestGenerateRandomInputsExtended:
         )
         model = helper.make_model(graph)
 
-        result = generate_random_inputs(model, num_samples=1)
+        with pytest.raises(ValueError, match="unsupported ONNX tensor type 999"):
+            generate_random_inputs(model, num_samples=1)
 
-        assert len(result) == 1
-        assert "X" in result[0]
-        # Should default to float32
-        assert result[0]["X"].dtype == np.float32
+    def test_seed_reproduces_random_inputs(self):
+        """The same seed produces byte-identical multi-sample inputs."""
+        graph = helper.make_graph(
+            [helper.make_node("Identity", inputs=["X"], outputs=["Y"])],
+            "test",
+            [helper.make_tensor_value_info("X", TensorProto.FLOAT, [2, 3])],
+            [helper.make_tensor_value_info("Y", TensorProto.FLOAT, [2, 3])],
+        )
+        model = helper.make_model(graph)
+
+        first = generate_random_inputs(model, num_samples=3, seed=23)
+        second = generate_random_inputs(model, num_samples=3, seed=23)
+
+        assert all(
+            np.array_equal(left["X"], right["X"]) for left, right in zip(first, second, strict=True)
+        )
 
 
 class TestLoadTestDataFromFile:

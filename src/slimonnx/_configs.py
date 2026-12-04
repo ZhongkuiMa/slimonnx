@@ -86,6 +86,7 @@ class ValidationConfig:
     :param input_bounds: Optional lower and upper bounds used to sample validation inputs.
     :param test_data_path: Optional path containing fixed validation inputs.
     :param num_samples: Number of generated validation inputs when no fixed data are supplied.
+    :param seed: Seed for deterministic generated inputs. ``None`` requests entropy.
     :param rtol: Relative tolerance passed to numerical comparison.
     :param atol: Absolute tolerance passed to numerical comparison.
     """
@@ -94,6 +95,7 @@ class ValidationConfig:
     input_bounds: tuple[list[float], list[float]] | None = None
     test_data_path: str | None = None
     num_samples: int = 5
+    seed: int | None = 0
     rtol: float = 1e-5
     atol: float = 1e-6
 

@@ -534,6 +534,7 @@ class SlimONNX:
             input_bounds=validation.input_bounds,
             test_data_path=validation.test_data_path,
             num_samples=validation.num_samples,
+            seed=validation.seed,
             rtol=validation.rtol,
             atol=validation.atol,
         )
