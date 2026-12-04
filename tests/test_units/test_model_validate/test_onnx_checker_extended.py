@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from unittest import mock
 
-from onnx import helper
+from onnx import TensorProto, helper
 
 from slimonnx.model_validate._onnx_checker import run_onnx_checker
 
@@ -17,6 +17,19 @@ from _helpers import create_tensor_value_info
 
 class TestOnnxCheckerExtended:
     """Test run_onnx_checker exception handling paths."""
+
+    def test_checker_reports_real_onnx_validation_error(self):
+        """Test that a real ONNX ValidationError becomes an invalid result."""
+        x = helper.make_tensor_value_info("X", TensorProto.FLOAT, [1])
+        y = helper.make_tensor_value_info("Y", TensorProto.FLOAT, [1])
+        node = helper.make_node("Add", inputs=["X", "MISSING"], outputs=["Y"])
+        graph = helper.make_graph([node], "invalid_graph", [x], [y])
+        model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 13)])
+
+        result = run_onnx_checker(model)
+
+        assert result["valid"] is False
+        assert "MISSING" in result["error"]
 
     def test_checker_catches_value_error(self):
         """Test ValueError exception handling in onnx_checker."""

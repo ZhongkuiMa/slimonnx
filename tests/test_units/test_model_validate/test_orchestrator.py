@@ -2,7 +2,6 @@
 
 __docformat__ = "restructuredtext"
 
-import pytest
 from _helpers import (
     create_minimal_onnx_model,
     create_tensor_value_info,
@@ -34,15 +33,19 @@ class TestValidateModel:
         assert "shape_errors" in result
         assert "is_valid" in result
 
-    def test_raises_for_broken_model(self):
-        """validate_model raises ValidationError for a model with disconnected nodes."""
+    def test_reports_broken_model_without_raising(self):
+        """validate_model reports each failed validator for a disconnected model."""
         inputs = [create_tensor_value_info("X", "float32", [2, 3])]
         outputs = [create_tensor_value_info("Y", "float32", [2, 3])]
         node = helper.make_node("Add", inputs=["A", "B"], outputs=["Y"])
         model = create_minimal_onnx_model([node], inputs, outputs)
 
-        with pytest.raises(Exception, match=r"must be topologically sorted|not output of any"):
-            validate_model(model)
+        result = validate_model(model)
+
+        assert result["is_valid"] is False
+        assert result["onnx_checker"]["valid"] is False
+        assert result["runtime"]["can_load"] is False
+        assert {error["missing_input"] for error in result["broken_connections"]} == {"A", "B"}
 
     def test_accepts_data_shapes(self):
         """validate_model accepts optional data_shapes parameter."""

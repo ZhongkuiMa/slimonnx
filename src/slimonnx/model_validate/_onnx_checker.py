@@ -20,7 +20,7 @@ def run_onnx_checker(model: ModelProto) -> dict:
             "valid": True,
             "error": None,
         }
-    except (ValueError, AttributeError, TypeError) as error:
+    except (onnx.checker.ValidationError, ValueError, AttributeError, TypeError) as error:
         return {
             "valid": False,
             "error": str(error),

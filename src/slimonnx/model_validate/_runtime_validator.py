@@ -27,12 +27,27 @@ def validate_with_onnxruntime(
     """
     try:
         import onnxruntime as ort
+        from onnxruntime.capi import onnxruntime_pybind11_state as ort_state
     except ImportError:
         return {
             "can_load": False,
             "can_infer": False,
             "error": "onnxruntime not installed",
         }
+
+    ort_errors = (
+        ort_state.Fail,
+        ort_state.InvalidArgument,
+        ort_state.NoSuchFile,
+        ort_state.NoModel,
+        ort_state.EngineError,
+        ort_state.RuntimeException,
+        ort_state.InvalidProtobuf,
+        ort_state.ModelLoaded,
+        ort_state.NotImplemented,
+        ort_state.InvalidGraph,
+        ort_state.EPFail,
+    )
 
     # Try to load model
     tmp_path = None
@@ -54,12 +69,12 @@ def validate_with_onnxruntime(
                 outputs = session.run(None, test_inputs)
                 result["can_infer"] = True
                 result["output_shapes"] = [list(out.shape) for out in outputs]  # pyright: ignore[reportAttributeAccessIssue]
-            except (RuntimeError, ValueError, TypeError) as error:
+            except (*ort_errors, RuntimeError, ValueError, TypeError) as error:
                 result["error"] = f"Inference failed: {error}"
 
         return result
 
-    except (OSError, RuntimeError, ValueError) as error:
+    except (*ort_errors, OSError, RuntimeError, ValueError) as error:
         return {
             "can_load": False,
             "can_infer": False,

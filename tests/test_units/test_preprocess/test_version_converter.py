@@ -5,6 +5,7 @@ __docformat__ = "restructuredtext"
 import tempfile
 import warnings
 from pathlib import Path
+from unittest import mock
 
 import onnx
 import pytest
@@ -161,6 +162,23 @@ class TestConvertModelVersion:
         result = convert_model_version(model)
         assert isinstance(result, onnx.ModelProto)
 
+    def test_convert_error_keeps_original_model(self):
+        """Test that ONNX's exact ConvertError follows the documented fallback."""
+        model = create_simple_model()
+        original_opset = model.opset_import[0].version
+
+        with (
+            mock.patch(
+                "onnx.version_converter.convert_version",
+                side_effect=onnx.version_converter.ConvertError("unsupported conversion"),
+            ),
+            pytest.warns(UserWarning, match="Version conversion failed"),
+        ):
+            result = convert_model_version(model, target_opset=RECOMMENDED_OPSET)
+
+        assert result is model
+        assert result.opset_import[0].version == original_opset
+
 
 class TestLoadAndPreprocess:
     """Test load_and_preprocess function."""
@@ -290,6 +308,34 @@ class TestLoadAndPreprocess:
         """Test load_and_preprocess with nonexistent file."""
         with pytest.raises(FileNotFoundError, match=r".*"):
             load_and_preprocess("/nonexistent/path/model.onnx")
+
+    def test_real_checker_error_is_wrapped_as_value_error(self):
+        """Test that a real ONNX ValidationError is exposed by the public contract."""
+        x = helper.make_tensor_value_info("X", TensorProto.FLOAT, [1])
+        y = helper.make_tensor_value_info("Y", TensorProto.FLOAT, [1])
+        node = helper.make_node("Add", inputs=["X", "MISSING"], outputs=["Y"])
+        graph = helper.make_graph([node], "invalid_graph", [x], [y])
+        model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 13)])
+        model_path = self._save_and_track(model)
+
+        with pytest.raises(ValueError, match=r"Invalid ONNX model:.*MISSING"):
+            load_and_preprocess(model_path, infer_shapes=False)
+
+    def test_shape_inference_error_uses_warning_fallback(self):
+        """Test that ONNX's exact InferenceError preserves the loaded model."""
+        model = create_simple_model()
+        model_path = self._save_and_track(model)
+
+        with (
+            mock.patch(
+                "onnx.shape_inference.infer_shapes",
+                side_effect=onnx.shape_inference.InferenceError("cannot infer"),
+            ),
+            pytest.warns(UserWarning, match="Shape inference failed: cannot infer"),
+        ):
+            result = load_and_preprocess(model_path)
+
+        assert isinstance(result, onnx.ModelProto)
 
     def test_preserves_opset_when_none(self):
         """Test load_and_preprocess with None target_opset skips conversion."""

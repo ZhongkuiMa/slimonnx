@@ -59,7 +59,12 @@ def convert_model_version(
     if current_opset != target_opset:
         try:
             model = version_converter.convert_version(model, target_opset)
-        except (ValueError, RuntimeError, AttributeError) as error:
+        except (
+            version_converter.ConvertError,
+            ValueError,
+            RuntimeError,
+            AttributeError,
+        ) as error:
             warnings.warn(
                 f"Version conversion failed from opset {current_opset} to {target_opset}: {error}. "
                 f"Keeping original opset version.",
@@ -108,7 +113,7 @@ def load_and_preprocess(
     if check_model:
         try:
             onnx.checker.check_model(model)
-        except (ValueError, AttributeError, TypeError) as error:
+        except (onnx.checker.ValidationError, ValueError, AttributeError, TypeError) as error:
             raise ValueError(f"Invalid ONNX model: {error}") from error
 
     # Convert opset version if requested
@@ -119,7 +124,12 @@ def load_and_preprocess(
     if infer_shapes:
         try:
             model = onnx.shape_inference.infer_shapes(model)
-        except (ValueError, RuntimeError, AttributeError) as error:
+        except (
+            onnx.shape_inference.InferenceError,
+            ValueError,
+            RuntimeError,
+            AttributeError,
+        ) as error:
             warnings.warn(f"Shape inference failed: {error}", UserWarning, stacklevel=2)
 
     # Clear docstrings
