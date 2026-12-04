@@ -12,17 +12,23 @@ root [CONTRIBUTING.md](../CONTRIBUTING.md). This file covers slimonnx-specific w
 
 ## Setup
 
+From a POVA fleet checkout, activate the root-managed environment and run
+`../install-editable.sh` from the repository root. Do not replace its generated
+hook with a bare `pre-commit install`.
+
+For a standalone SlimONNX clone:
+
 ```bash
 cd slimonnx
-pip install -e ".[dev]"
-pre-commit install
+python -m pip install -e ".[dev]"
+python -m pre_commit install
 ```
 
 ## Checks
 
 ```bash
-pre-commit run --all-files   # lint, format, type-check
-pytest tests/test_units/ -v  # tests
+python -m pre_commit run --all-files  # lint, format, type-check
+python -m pytest tests/test_units/ -v # tests
 ```
 
 ## Workflow
