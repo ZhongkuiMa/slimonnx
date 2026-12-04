@@ -70,7 +70,7 @@ class TestOptimizationFlags:
 
     def test_overridable_initializer_remains_a_runtime_input(self):
         """Optimization preserves default and caller-overridden parameter behavior."""
-        x = create_tensor_value_info("X", "float32", [1, 2])
+        x = create_tensor_value_info("X", "float32", ["batch", 2])
         weight_input = create_tensor_value_info("W", "float32", [2, 2])
         output = create_tensor_value_info("Y", "float32", [1, 2])
         default_weight = np.eye(2, dtype=np.float32)
@@ -87,7 +87,6 @@ class TestOptimizationFlags:
             model,
             simplify_gemm=True,
             simplify_node_name=True,
-            has_batch_dim=False,
         )
         session = ort.InferenceSession(
             optimized.SerializeToString(), providers=["CPUExecutionProvider"]
@@ -107,6 +106,28 @@ class TestOptimizationFlags:
 
         np.testing.assert_allclose(default_output, sample @ default_weight)
         np.testing.assert_allclose(overridden_output, sample @ override)
+
+    def test_public_input_value_info_is_preserved(self):
+        """Optimization does not rewrite symbolic dimensions or input metadata."""
+        x = create_tensor_value_info("X", "float32", ["batch", 2])
+        x.doc_string = "caller-owned runtime input"
+        weight_input = create_tensor_value_info("W", "float32", [2, 2])
+        weight_input.doc_string = "caller-overridable weight"
+        output = create_tensor_value_info("Y", "float32", ["batch", 2])
+        weight = create_initializer("W", np.eye(2, dtype=np.float32))
+        matmul = helper.make_node("MatMul", inputs=["X", "W"], outputs=["Y"])
+        model = create_minimal_onnx_model(
+            [matmul],
+            [x, weight_input],
+            [output],
+            [weight],
+        )
+        original_inputs = [value.SerializeToString() for value in model.graph.input]
+
+        optimized = optimize_onnx(model)
+
+        assert [value.SerializeToString() for value in model.graph.input] == original_inputs
+        assert [value.SerializeToString() for value in optimized.graph.input] == original_inputs
 
     def test_remove_dropout_flag(self):
         """Test remove_dropout flag effect."""

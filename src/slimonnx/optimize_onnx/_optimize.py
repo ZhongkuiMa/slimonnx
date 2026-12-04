@@ -53,7 +53,6 @@ def _infer_shapes(
     initializers: dict[str, TensorProto],
     input_nodes: list[ValueInfoProto],
     output_nodes: list[ValueInfoProto],
-    has_batch_dim: bool,
 ) -> Any:
     """Run shapeonnx shape inference on the current graph state.
 
@@ -61,7 +60,16 @@ def _infer_shapes(
     untyped; downstream pass helpers accept whatever shape map shapeonnx
     produces.
     """
-    return infer_onnx_shape(input_nodes, output_nodes, nodes, initializers, has_batch_dim)
+    # The public I/O has already been normalized into this private inference
+    # view. Applying the batch policy again would corrupt rank-2 overridable
+    # parameters such as a dynamic Gemm weight.
+    return infer_onnx_shape(
+        input_nodes,
+        output_nodes,
+        nodes,
+        initializers,
+        has_batch_dim=False,
+    )
 
 
 def _infer_element_types(model: ModelProto) -> dict[str, int]:
@@ -98,12 +106,11 @@ def _run_shape_based_passes(
     ``O(nodes)`` shape inference when a sub-pass is skipped by config or
     produces no changes.
     """
-    has_batch_dim = config.has_batch_dim
     data_shapes: Any = None
     graph_output_names = {output.name for output in output_nodes}
 
     if config.constant_folding:
-        data_shapes = _infer_shapes(nodes, initializers, input_nodes, output_nodes, has_batch_dim)
+        data_shapes = _infer_shapes(nodes, initializers, input_nodes, output_nodes)
         nodes, initializers = _fuse_constant_nodes(
             nodes,
             initializers,
@@ -113,7 +120,7 @@ def _run_shape_based_passes(
         data_shapes = None  # invalidated by mutation above
 
     if data_shapes is None:
-        data_shapes = _infer_shapes(nodes, initializers, input_nodes, output_nodes, has_batch_dim)
+        data_shapes = _infer_shapes(nodes, initializers, input_nodes, output_nodes)
     nodes = _canonicalize_legacy_softmax(nodes, initializers, data_shapes, output_nodes)
     nodes = _resolve_reshape_negative_one(
         nodes,
@@ -125,9 +132,7 @@ def _run_shape_based_passes(
 
     if config.fuse_transpose_matmul_transpose:
         if data_shapes is None:
-            data_shapes = _infer_shapes(
-                nodes, initializers, input_nodes, output_nodes, has_batch_dim
-            )
+            data_shapes = _infer_shapes(nodes, initializers, input_nodes, output_nodes)
         nodes, initializers = _fuse_transpose_matmul_transpose(
             nodes,
             initializers,
@@ -138,9 +143,7 @@ def _run_shape_based_passes(
 
     if config.remove_redundant_operations:
         if data_shapes is None:
-            data_shapes = _infer_shapes(
-                nodes, initializers, input_nodes, output_nodes, has_batch_dim
-            )
+            data_shapes = _infer_shapes(nodes, initializers, input_nodes, output_nodes)
         nodes = _reorder_by_strict_topological_order(nodes)
         nodes = _remove_redundant_operations(
             nodes,
@@ -153,9 +156,7 @@ def _run_shape_based_passes(
 
     if config.simplify_conv_to_flatten_gemm:
         if data_shapes is None:
-            data_shapes = _infer_shapes(
-                nodes, initializers, input_nodes, output_nodes, has_batch_dim
-            )
+            data_shapes = _infer_shapes(nodes, initializers, input_nodes, output_nodes)
         nodes = _simplify_conv_to_flatten_gemm(nodes, initializers, data_shapes, graph_output_names)
 
     return nodes, initializers
@@ -170,12 +171,11 @@ def _run_gemm_bn_passes(
     simplify_gemm: bool,
 ) -> list[NodeProto]:
     """Run Gemm + BatchNorm fusion passes."""
-    has_batch_dim = config.has_batch_dim
     data_shapes: Any = None
     graph_output_names = {output.name for output in output_nodes}
 
     if config.fuse_matmul_add:
-        data_shapes = _infer_shapes(nodes, initializers, input_nodes, output_nodes, has_batch_dim)
+        data_shapes = _infer_shapes(nodes, initializers, input_nodes, output_nodes)
         nodes = _fuse_matmul_add(nodes, initializers, input_nodes, data_shapes, graph_output_names)
         data_shapes = None
 
@@ -191,9 +191,7 @@ def _run_gemm_bn_passes(
 
     if config.fuse_transpose_bn_transpose:
         if data_shapes is None:
-            data_shapes = _infer_shapes(
-                nodes, initializers, input_nodes, output_nodes, has_batch_dim
-            )
+            data_shapes = _infer_shapes(nodes, initializers, input_nodes, output_nodes)
         nodes = _fuse_transpose_batchnorm_transpose(
             nodes,
             initializers,
@@ -415,7 +413,25 @@ def _optimize_with_config(
     overridable_initializers = {
         name: initializers.pop(name) for name in tuple(initializers) if name in graph_input_names
     }
-    input_nodes = get_input_nodes(model, initializers, has_batch_dim)
+    public_input_nodes = []
+    for value in model.graph.input:
+        public_value = ValueInfoProto()
+        public_value.CopyFrom(value)
+        public_input_nodes.append(public_value)
+
+    static_and_default_initializers = initializers | overridable_initializers
+    runtime_input_nodes = {
+        value.name: value
+        for value in get_input_nodes(model, static_and_default_initializers, has_batch_dim)
+    }
+    inference_input_nodes = []
+    for value in model.graph.input:
+        if value.name in overridable_initializers:
+            inference_value = ValueInfoProto()
+            inference_value.CopyFrom(value)
+        else:
+            inference_value = runtime_input_nodes[value.name]
+        inference_input_nodes.append(inference_value)
     output_nodes = get_output_nodes(model, has_batch_dim)
 
     nodes = list(model.graph.node)
@@ -445,13 +461,18 @@ def _optimize_with_config(
     nodes, initializers = _run_shape_based_passes(
         nodes,
         initializers,
-        input_nodes,
+        inference_input_nodes,
         output_nodes,
         config,
         data_types,
     )
     nodes = _run_gemm_bn_passes(
-        nodes, initializers, input_nodes, output_nodes, config, simplify_gemm
+        nodes,
+        initializers,
+        inference_input_nodes,
+        output_nodes,
+        config,
+        simplify_gemm,
     )
     nodes = _run_conv_passes(nodes, initializers, output_nodes, config)
 
@@ -464,9 +485,11 @@ def _optimize_with_config(
         raise ValueError(f"Optimization created initializers that shadow graph inputs: {names}")
     initializers.update(overridable_initializers)
     if config.simplify_node_name:
-        nodes, initializers = _simplify_names(input_nodes, output_nodes, nodes, initializers)
+        nodes, initializers = _simplify_names(public_input_nodes, output_nodes, nodes, initializers)
 
-    public_initializer_names = {value.name for value in input_nodes if value.name in initializers}
+    public_initializer_names = {
+        value.name for value in public_input_nodes if value.name in initializers
+    }
     _prune_unreferenced_initializers(
         nodes,
         initializers,
@@ -479,7 +502,7 @@ def _optimize_with_config(
         onnx.helper.make_graph(
             nodes,
             graph_name,
-            input_nodes,
+            public_input_nodes,
             output_nodes,
             list(initializers.values()),
         ),
