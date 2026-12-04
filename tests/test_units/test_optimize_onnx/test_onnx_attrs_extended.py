@@ -15,7 +15,6 @@ from slimonnx.optimize_onnx._onnx_attrs import (
     get_attrs_constant,
     get_attrs_constantofshape,
     get_attrs_resize,
-    get_attrs_scatter,
     get_attrs_scatterelement,
     get_attrs_scatternd,
     get_attrs_shape,
@@ -168,41 +167,6 @@ class TestGetAttrsResize:
                 assert pytest.approx(result[key]) == value, f"attr {key}"
             else:
                 assert result[key] == value, f"attr {key}"
-
-
-class TestGetAttrsScatter:
-    """Test get_attrs_scatter function."""
-
-    def test_defaults(self):
-        """Test Scatter with default attributes."""
-        node = helper.make_node(
-            "Scatter", inputs=["data", "indices", "updates"], outputs=["output"]
-        )
-        initializers: dict[str, Any] = {}
-        result = get_attrs_scatter(node, initializers)
-        assert result["axis"] == 0
-        assert result["reduction"] == "none"
-
-    def test_with_axis(self):
-        """Test Scatter with axis specified."""
-        node = helper.make_node(
-            "Scatter", inputs=["data", "indices", "updates"], outputs=["output"], axis=1
-        )
-        initializers: dict[str, Any] = {}
-        result = get_attrs_scatter(node, initializers)
-        assert result["axis"] == 1
-
-    def test_raises_on_unsupported_reduction(self):
-        """Test Scatter with reduction=add (unsupported)."""
-        node = helper.make_node(
-            "Scatter",
-            inputs=["data", "indices", "updates"],
-            outputs=["output"],
-            reduction="add",
-        )
-        initializers: dict[str, Any] = {}
-        with pytest.raises(ValueError, match="reduction"):
-            get_attrs_scatter(node, initializers)
 
 
 class TestGetAttrsScatterElements:

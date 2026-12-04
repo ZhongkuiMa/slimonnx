@@ -311,15 +311,6 @@ def get_attrs_scatterelement(
     return attrs
 
 
-def get_attrs_scatter(node: NodeProto, initializers: dict[str, TensorProto]) -> dict[str, Any]:
-    """Extract Scatter (deprecated) operator attributes.
-
-    Scatter op (opset 9-12) is deprecated in favour of ScatterElements.
-    The attribute schema is identical, so we delegate.
-    """
-    return get_attrs_scatterelement(node, initializers)
-
-
 def get_attrs_scatternd(node: NodeProto, initializers: dict[str, TensorProto]) -> dict[str, Any]:
     """Extract ScatterND operator attributes."""
     attrs = scan_attrs({"reduction": "none"}, node.attribute)

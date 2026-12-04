@@ -10,6 +10,8 @@ from collections import Counter
 import numpy as np
 from onnx import NodeProto, TensorProto, helper, numpy_helper
 
+from slimonnx.optimize_onnx._utils import _make_unique_name
+
 
 def _attribute_int(node: NodeProto, name: str, default: int) -> int:
     """Return one integer node attribute without accepting other encodings."""
@@ -120,17 +122,6 @@ def _eligible_qdq_pair(
     return scale, zero_point
 
 
-def _unique_name(base: str, used: set[str]) -> str:
-    """Allocate a deterministic tensor name not already present in the graph."""
-    candidate = base
-    suffix = 1
-    while candidate in used:
-        candidate = f"{base}_{suffix}"
-        suffix += 1
-    used.add(candidate)
-    return candidate
-
-
 def _lower_qdq_pair(
     quantize: NodeProto,
     dequantize: NodeProto,
@@ -141,11 +132,11 @@ def _lower_qdq_pair(
 ) -> list[NodeProto]:
     """Lower one scalar Q-DQ pair to float-domain standard ONNX operators."""
     stem = dequantize.output[0]
-    div_output = _unique_name(f"{stem}__quant_div", used_names)
-    round_output = _unique_name(f"{stem}__quant_round", used_names)
-    clip_output = _unique_name(f"{stem}__quant_clip", used_names)
-    clip_min_name = _unique_name(f"{stem}__quant_clip_min", used_names)
-    clip_max_name = _unique_name(f"{stem}__quant_clip_max", used_names)
+    div_output = _make_unique_name(f"{stem}__quant_div", used_names)
+    round_output = _make_unique_name(f"{stem}__quant_round", used_names)
+    clip_output = _make_unique_name(f"{stem}__quant_clip", used_names)
+    clip_min_name = _make_unique_name(f"{stem}__quant_clip_min", used_names)
+    clip_max_name = _make_unique_name(f"{stem}__quant_clip_max", used_names)
 
     limits = np.iinfo(zero_point.dtype)
     zero = int(zero_point.reshape(-1)[0])
