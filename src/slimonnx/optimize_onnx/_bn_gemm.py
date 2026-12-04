@@ -22,6 +22,7 @@ from slimonnx.optimize_onnx._utils import (
 def _fuse_gemm_reshape_bn(
     nodes: list[NodeProto],
     initializers: dict[str, TensorProto],
+    graph_output_names: set[str] | None = None,
 ) -> list[NodeProto]:
     """Fuse a Gemm, a Reshape, and a BatchNormalization node into a Gemm and a Reshape node."""
     new_nodes = []
@@ -34,8 +35,8 @@ def _fuse_gemm_reshape_bn(
             and pre_node is not None
             and pre_pre_node.op_type == "Gemm"
             and pre_node.op_type == "Reshape"
-            and _is_only_next_node(pre_pre_node, pre_node, nodes)
-            and _is_only_next_node(pre_node, node, nodes)
+            and _is_only_next_node(pre_pre_node, pre_node, nodes, graph_output_names)
+            and _is_only_next_node(pre_node, node, nodes, graph_output_names)
         ):
             new_nodes.pop()
             new_nodes.pop()
@@ -118,6 +119,7 @@ def _fuse_gemm_reshape_bn(
 def _fuse_bn_reshape_gemm(
     nodes: list[NodeProto],
     initializers: dict[str, TensorProto],
+    graph_output_names: set[str] | None = None,
 ) -> list[NodeProto]:
     """Fuse a BatchNormalization, a Reshape, and a Gemm node into a Reshape and a Gemm node."""
     new_nodes = []
@@ -130,8 +132,8 @@ def _fuse_bn_reshape_gemm(
             and pre_node is not None
             and pre_pre_node.op_type == "BatchNormalization"
             and pre_node.op_type == "Reshape"
-            and _is_only_next_node(pre_pre_node, pre_node, nodes)
-            and _is_only_next_node(pre_node, node, nodes)
+            and _is_only_next_node(pre_pre_node, pre_node, nodes, graph_output_names)
+            and _is_only_next_node(pre_node, node, nodes, graph_output_names)
         ):
             new_nodes.pop()
             new_nodes.pop()
@@ -209,6 +211,7 @@ def _fuse_bn_reshape_gemm(
 def _fuse_bn_gemm(
     nodes: list[NodeProto],
     initializers: dict[str, TensorProto],
+    graph_output_names: set[str] | None = None,
 ) -> list[NodeProto]:
     """Fuse a BatchNormalization and a Gemm node into a Gemm node."""
     new_nodes = []
@@ -219,7 +222,7 @@ def _fuse_bn_gemm(
             node.op_type == "Gemm"
             and pre_node is not None
             and pre_node.op_type == "BatchNormalization"
-            and _is_only_next_node(pre_node, node, nodes)
+            and _is_only_next_node(pre_node, node, nodes, graph_output_names)
         ):
             new_nodes.pop()
 

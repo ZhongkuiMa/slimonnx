@@ -84,6 +84,7 @@ def _fuse_matmul_add(
     initializers: dict[str, TensorProto],
     input_nodes: list | None = None,
     data_shapes: dict | None = None,
+    graph_output_names: set[str] | None = None,
 ) -> list[NodeProto]:
     """Fuse a MatMul and an Add node into a single Gemm node.
 
@@ -110,7 +111,7 @@ def _fuse_matmul_add(
             and (node.input[0] in initializers or node.input[1] in initializers)
             and pre_node.op_type == "MatMul"
             and pre_node.input[1] in initializers
-            and _is_only_next_node(pre_node, node, nodes)
+            and _is_only_next_node(pre_node, node, nodes, graph_output_names)
         ):
             matmul_node, add_node = pre_node, node
             params = _extract_matmul_add_params(matmul_node, add_node, initializers)

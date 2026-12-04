@@ -46,7 +46,9 @@ def _filter_fusable_gemm_nodes(nodes: list[NodeProto]) -> list[NodeProto]:
 
 
 def _group_adjacent_gemm_nodes(
-    gemm_nodes: list[NodeProto], initializers: dict[str, TensorProto]
+    gemm_nodes: list[NodeProto],
+    initializers: dict[str, TensorProto],
+    graph_output_names: set[str] | None = None,
 ) -> list[list[NodeProto]]:
     """Group adjacent Gemm nodes that can be fused together.
 
@@ -79,7 +81,12 @@ def _group_adjacent_gemm_nodes(
         group = []
 
     fused_groups.reverse()
-    return fused_groups
+    public_outputs = graph_output_names or set()
+    return [
+        group
+        for group in fused_groups
+        if not any(node.output[0] in public_outputs for node in group[:-1])
+    ]
 
 
 def _fuse_gemm_group(group: list[NodeProto], initializers: dict[str, TensorProto]) -> NodeProto:
@@ -146,11 +153,12 @@ def _fuse_gemm_group(group: list[NodeProto], initializers: dict[str, TensorProto
 def _fuse_gemm_gemm(
     nodes: list[NodeProto],
     initializers: dict[str, TensorProto],
+    graph_output_names: set[str] | None = None,
 ) -> list[NodeProto]:
     """Fuse adjacent Gemm nodes into single Gemm operations."""
     # Filter and group Gemm nodes
     fusable_gemm_nodes = _filter_fusable_gemm_nodes(nodes)
-    fused_groups = _group_adjacent_gemm_nodes(fusable_gemm_nodes, initializers)
+    fused_groups = _group_adjacent_gemm_nodes(fusable_gemm_nodes, initializers, graph_output_names)
 
     # Build lookup structures
     fused_output_names = [node.output[0] for group in fused_groups for node in group]

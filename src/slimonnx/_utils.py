@@ -56,6 +56,7 @@ def has_single_consumer(
     producer: NodeProto,
     consumer: NodeProto,
     nodes: list[NodeProto],
+    graph_output_names: set[str] | None = None,
 ) -> bool:
     """Check if ``consumer`` is the only node reading ``producer``'s first output.
 
@@ -70,10 +71,14 @@ def has_single_consumer(
 
     :param nodes: Full graph node list, scanned for other consumers.
 
+    :param graph_output_names: Observable graph output value names.
+
     :return: ``True`` if no node other than ``consumer`` reads
         ``producer.output[0]``.
     """
     prod_output = producer.output[0]
+    if prod_output in (graph_output_names or set()):
+        return False
     return all(not (prod_output in node.input and node is not consumer) for node in nodes)
 
 

@@ -80,6 +80,7 @@ def _fuse_depthwise_conv_bn_or_bn_depthwise_conv(
     nodes: list[NodeProto],
     initializers: dict[str, TensorProto],
     is_conv_bn: bool = True,
+    graph_output_names: set[str] | None = None,
 ) -> list[NodeProto]:
     """Fuse depthwise Conv + BatchNormalization or BatchNormalization + depthwise Conv.
 
@@ -113,4 +114,5 @@ def _fuse_depthwise_conv_bn_or_bn_depthwise_conv(
         bias_reduce_axes=(),
         skip_padded=False,
         bias_bn_to_op_fn=_depthwise_simplified_bias,
+        graph_output_names=graph_output_names,
     )

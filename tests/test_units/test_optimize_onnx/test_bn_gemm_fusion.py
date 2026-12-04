@@ -15,6 +15,7 @@ from slimonnx.optimize_onnx._bn_gemm import (
     _fuse_bn_reshape_gemm,
     _fuse_gemm_reshape_bn,
 )
+from slimonnx.optimize_onnx._optimize import optimize_onnx
 
 # Add parent directory to sys.path for conftest imports
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -444,3 +445,32 @@ def test_bn_gemm_fusions_preserve_full_affine_semantics(fusion, pattern):
         expected_bias = beta * bias + alpha * (bn_offset @ weight)
     np.testing.assert_allclose(actual_weight, expected_weight, rtol=0, atol=0)
     np.testing.assert_allclose(actual_bias, expected_bias, rtol=0, atol=0)
+
+
+def test_bn_gemm_fusion_preserves_public_intermediate_output():
+    """Keep a BN node whose value is both consumed and exposed by the graph."""
+    input_info = create_tensor_value_info("X", "float32", [1, 2])
+    bn_output = create_tensor_value_info("BN", "float32", [1, 2])
+    gemm_output = create_tensor_value_info("Y", "float32", [1, 3])
+    initializers = [
+        create_initializer("scale", np.ones(2, dtype=np.float32)),
+        create_initializer("bn_bias", np.zeros(2, dtype=np.float32)),
+        create_initializer("mean", np.zeros(2, dtype=np.float32)),
+        create_initializer("var", np.ones(2, dtype=np.float32)),
+        create_initializer("W", np.ones((2, 3), dtype=np.float32)),
+        create_initializer("B", np.zeros(3, dtype=np.float32)),
+    ]
+    bn = helper.make_node(
+        "BatchNormalization",
+        ["X", "scale", "bn_bias", "mean", "var"],
+        ["BN"],
+    )
+    gemm = helper.make_node("Gemm", ["BN", "W", "B"], ["Y"])
+    model = create_minimal_onnx_model(
+        [bn, gemm], [input_info], [bn_output, gemm_output], initializers
+    )
+
+    optimized = optimize_onnx(model, fuse_bn_gemm=True)
+
+    assert [node.op_type for node in optimized.graph.node] == ["BatchNormalization", "Gemm"]
+    assert [output.name for output in optimized.graph.output] == ["BN", "Y"]

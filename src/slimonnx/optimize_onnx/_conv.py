@@ -48,7 +48,11 @@ def _can_simplify_conv(
 
 
 def _validate_conv_simplification(
-    pre_pre_node: NodeProto | None, pre_node: NodeProto, node: NodeProto, nodes: list[NodeProto]
+    pre_pre_node: NodeProto | None,
+    pre_node: NodeProto,
+    node: NodeProto,
+    nodes: list[NodeProto],
+    graph_output_names: set[str] | None = None,
 ) -> None:
     """Validate that Conv simplification is safe.
 
@@ -62,11 +66,11 @@ def _validate_conv_simplification(
         raise ValueError(
             f"Conv node {pre_node.name} marked for simplification but has no predecessor."
         )
-    if not _is_only_next_node(pre_pre_node, pre_node, nodes):
+    if not _is_only_next_node(pre_pre_node, pre_node, nodes, graph_output_names):
         raise ValueError(
             f"Conv simplification invalid: {pre_pre_node.name} has multiple successors."
         )
-    if not _is_only_next_node(pre_node, node, nodes):
+    if not _is_only_next_node(pre_node, node, nodes, graph_output_names):
         raise ValueError(f"Conv simplification invalid: {pre_node.name} has multiple successors.")
 
 
@@ -114,6 +118,7 @@ def _simplify_conv_to_flatten_gemm(
     nodes: list[NodeProto],
     initializers: dict[str, TensorProto],
     data_shapes: dict[str, int | list[int]],
+    graph_output_names: set[str] | None = None,
 ) -> list[NodeProto]:
     """Simplify Conv to Flatten+Gemm when kernel size matches spatial dims.
 
@@ -167,7 +172,7 @@ def _simplify_conv_to_flatten_gemm(
 
     for node in nodes:
         if pre_node is not None and pre_node.name in conv_nodes_to_replaced_names:
-            _validate_conv_simplification(pre_pre_node, pre_node, node, nodes)
+            _validate_conv_simplification(pre_pre_node, pre_node, node, nodes, graph_output_names)
 
             weight = conv_nodes_to_replaced_args[pre_node.name]
 

@@ -75,6 +75,7 @@ def _fuse_conv_bn_generic(
     bias_reduce_axes: tuple[int, ...],
     skip_padded: bool,
     bias_bn_to_op_fn: _BiasFormulaFn = _generic_bn_to_op_bias,
+    graph_output_names: set[str] | None = None,
 ) -> list[NodeProto]:
     """Fuse a BN/conv-family op pair in either direction.
 
@@ -137,7 +138,7 @@ def _fuse_conv_bn_generic(
     for node in nodes:
         new_nodes.append(node)
 
-        if pre_node is None or not _is_only_next_node(pre_node, node, nodes):
+        if pre_node is None or not _is_only_next_node(pre_node, node, nodes, graph_output_names):
             pre_node = node
             continue
 
@@ -232,6 +233,7 @@ def _fuse_conv_bn_or_bn_conv(
     nodes: list[NodeProto],
     initializers: dict[str, TensorProto],
     is_conv_bn: bool = True,
+    graph_output_names: set[str] | None = None,
 ) -> list[NodeProto]:
     """Fuse Conv+BN or BN+Conv pattern.
 
@@ -258,6 +260,7 @@ def _fuse_conv_bn_or_bn_conv(
         weight_axis_bn_to_op=(1, -1, 1, 1),
         bias_reduce_axes=(1, 2, 3),
         skip_padded=True,
+        graph_output_names=graph_output_names,
     )
 
 
@@ -265,6 +268,7 @@ def _fuse_conv_transpose_bn_or_bn_conv_transpose(
     nodes: list[NodeProto],
     initializers: dict[str, TensorProto],
     is_conv_transpose_bn: bool = True,
+    graph_output_names: set[str] | None = None,
 ) -> list[NodeProto]:
     """Fuse ConvTranspose+BN or BN+ConvTranspose pattern.
 
@@ -292,4 +296,5 @@ def _fuse_conv_transpose_bn_or_bn_conv_transpose(
         weight_axis_bn_to_op=(-1, 1, 1, 1),
         bias_reduce_axes=(0, 2, 3),
         skip_padded=False,
+        graph_output_names=graph_output_names,
     )

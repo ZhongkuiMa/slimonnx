@@ -38,6 +38,7 @@ def _is_only_next_node(
     pre_node: NodeProto,
     cur_node: NodeProto,
     nodes: list[NodeProto],
+    graph_output_names: set[str] | None = None,
 ) -> bool:
     """Return ``True`` when ``cur_node`` is the only consumer of ``pre_node``.
 
@@ -54,10 +55,12 @@ def _is_only_next_node(
     :param nodes: Full graph node list, scanned for other consumers of
         ``pre_node.output[0]``.
 
+    :param graph_output_names: Observable graph output value names.
+
     :return: ``True`` if no node other than ``cur_node`` reads
         ``pre_node.output[0]``.
     """
-    return has_single_consumer(pre_node, cur_node, nodes)
+    return has_single_consumer(pre_node, cur_node, nodes, graph_output_names)
 
 
 def _get_batchnorm_params(

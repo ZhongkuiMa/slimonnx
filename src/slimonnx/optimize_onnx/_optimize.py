@@ -93,6 +93,7 @@ def _run_shape_based_passes(
     """
     has_batch_dim = config.has_batch_dim
     data_shapes: Any = None
+    graph_output_names = {output.name for output in output_nodes}
 
     if config.constant_folding:
         data_shapes = _infer_shapes(nodes, initializers, input_nodes, output_nodes, has_batch_dim)
@@ -142,7 +143,7 @@ def _run_shape_based_passes(
             data_shapes = _infer_shapes(
                 nodes, initializers, input_nodes, output_nodes, has_batch_dim
             )
-        nodes = _simplify_conv_to_flatten_gemm(nodes, initializers, data_shapes)
+        nodes = _simplify_conv_to_flatten_gemm(nodes, initializers, data_shapes, graph_output_names)
 
     return nodes, initializers
 
@@ -158,20 +159,21 @@ def _run_gemm_bn_passes(
     """Run Gemm + BatchNorm fusion passes."""
     has_batch_dim = config.has_batch_dim
     data_shapes: Any = None
+    graph_output_names = {output.name for output in output_nodes}
 
     if config.fuse_matmul_add:
         data_shapes = _infer_shapes(nodes, initializers, input_nodes, output_nodes, has_batch_dim)
-        nodes = _fuse_matmul_add(nodes, initializers, input_nodes, data_shapes)
+        nodes = _fuse_matmul_add(nodes, initializers, input_nodes, data_shapes, graph_output_names)
         data_shapes = None
 
     if config.fuse_gemm_reshape_bn:
-        nodes = _fuse_gemm_reshape_bn(nodes, initializers)
+        nodes = _fuse_gemm_reshape_bn(nodes, initializers, graph_output_names)
         data_shapes = None
     if config.fuse_bn_reshape_gemm:
-        nodes = _fuse_bn_reshape_gemm(nodes, initializers)
+        nodes = _fuse_bn_reshape_gemm(nodes, initializers, graph_output_names)
         data_shapes = None
     if config.fuse_bn_gemm:
-        nodes = _fuse_bn_gemm(nodes, initializers)
+        nodes = _fuse_bn_gemm(nodes, initializers, graph_output_names)
         data_shapes = None
 
     if config.fuse_transpose_bn_transpose:
@@ -179,7 +181,13 @@ def _run_gemm_bn_passes(
             data_shapes = _infer_shapes(
                 nodes, initializers, input_nodes, output_nodes, has_batch_dim
             )
-        nodes = _fuse_transpose_batchnorm_transpose(nodes, initializers, input_nodes, data_shapes)
+        nodes = _fuse_transpose_batchnorm_transpose(
+            nodes,
+            initializers,
+            input_nodes,
+            data_shapes,
+            graph_output_names,
+        )
         data_shapes = None
 
     if simplify_gemm:
@@ -203,7 +211,7 @@ def _run_gemm_bn_passes(
         max_iters = max(1, len(nodes))
         for _ in range(max_iters):
             before = len(nodes)
-            nodes = _fuse_gemm_gemm(nodes, initializers)
+            nodes = _fuse_gemm_gemm(nodes, initializers, graph_output_names)
             if len(nodes) == before:
                 break
 
@@ -213,25 +221,44 @@ def _run_gemm_bn_passes(
 def _run_conv_passes(
     nodes: list[NodeProto],
     initializers: dict[str, TensorProto],
+    output_nodes: list[ValueInfoProto],
     config: OptimizationConfig,
 ) -> list[NodeProto]:
     """Run Conv + BatchNorm fusion passes."""
+    graph_output_names = {output.name for output in output_nodes}
     if config.fuse_conv_bn:
-        nodes = _fuse_conv_bn_or_bn_conv(nodes, initializers)
+        nodes = _fuse_conv_bn_or_bn_conv(nodes, initializers, graph_output_names=graph_output_names)
     if config.fuse_bn_conv:
-        nodes = _fuse_conv_bn_or_bn_conv(nodes, initializers, is_conv_bn=False)
+        nodes = _fuse_conv_bn_or_bn_conv(
+            nodes,
+            initializers,
+            is_conv_bn=False,
+            graph_output_names=graph_output_names,
+        )
 
     if config.fuse_conv_transpose_bn:
-        nodes = _fuse_conv_transpose_bn_or_bn_conv_transpose(nodes, initializers)
+        nodes = _fuse_conv_transpose_bn_or_bn_conv_transpose(
+            nodes, initializers, graph_output_names=graph_output_names
+        )
     if config.fuse_bn_conv_transpose:
         nodes = _fuse_conv_transpose_bn_or_bn_conv_transpose(
-            nodes, initializers, is_conv_transpose_bn=False
+            nodes,
+            initializers,
+            is_conv_transpose_bn=False,
+            graph_output_names=graph_output_names,
         )
 
     if config.fuse_depthwise_conv_bn:
-        nodes = _fuse_depthwise_conv_bn_or_bn_depthwise_conv(nodes, initializers)
+        nodes = _fuse_depthwise_conv_bn_or_bn_depthwise_conv(
+            nodes, initializers, graph_output_names=graph_output_names
+        )
     if config.fuse_bn_depthwise_conv:
-        nodes = _fuse_depthwise_conv_bn_or_bn_depthwise_conv(nodes, initializers, is_conv_bn=False)
+        nodes = _fuse_depthwise_conv_bn_or_bn_depthwise_conv(
+            nodes,
+            initializers,
+            is_conv_bn=False,
+            graph_output_names=graph_output_names,
+        )
 
     return nodes
 
@@ -408,7 +435,7 @@ def _optimize_with_config(
     nodes = _run_gemm_bn_passes(
         nodes, initializers, input_nodes, output_nodes, config, simplify_gemm
     )
-    nodes = _run_conv_passes(nodes, initializers, config)
+    nodes = _run_conv_passes(nodes, initializers, output_nodes, config)
 
     if reorder_by_strict_topological_order:
         nodes, initializers = _simplify_names(input_nodes, output_nodes, nodes, initializers)

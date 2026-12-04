@@ -155,6 +155,7 @@ def _fuse_transpose_batchnorm_transpose(
     initializers: dict[str, TensorProto],
     input_nodes: list | None = None,
     data_shapes: dict | None = None,
+    graph_output_names: set[str] | None = None,
 ) -> list[NodeProto]:
     """Fuse Transpose-BatchNormalization-Transpose pattern to Gemm or MatMul+Add.
 
@@ -182,8 +183,8 @@ def _fuse_transpose_batchnorm_transpose(
             and pre_node is not None
             and pre_pre_node.op_type == "Transpose"
             and pre_node.op_type == "BatchNormalization"
-            and _is_only_next_node(pre_pre_node, pre_node, nodes)
-            and _is_only_next_node(pre_node, node, nodes)
+            and _is_only_next_node(pre_pre_node, pre_node, nodes, graph_output_names)
+            and _is_only_next_node(pre_node, node, nodes, graph_output_names)
         ):
             new_nodes.pop()
             new_nodes.pop()
