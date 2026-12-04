@@ -132,6 +132,9 @@ def _collapse_complementary_relu(
             and consumers[first.input[1]] == 1
             and consumers[first.input[2]] == 1
             and consumers[second.input[1]] == 1
+            and first.input[1] not in graph_output_names
+            and first.input[2] not in graph_output_names
+            and second.input[1] not in graph_output_names
         )
         if not is_chain:
             rewritten.append(first)

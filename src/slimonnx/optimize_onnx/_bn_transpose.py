@@ -12,8 +12,23 @@ from slimonnx.optimize_onnx._onnx_attrs import get_onnx_attrs
 from slimonnx.optimize_onnx._utils import (
     _get_batchnorm_params,
     _is_only_next_node,
+    _make_unique_name,
+    _privatize_node_initializer_inputs,
     compute_batchnorm_fusion_params,
 )
+
+
+def _used_value_names(
+    nodes: list[NodeProto],
+    initializers: dict[str, TensorProto],
+    protected_names: set[str],
+) -> set[str]:
+    """Return all occupied graph value names for collision-free rewrites."""
+    return (
+        {name for node in nodes for name in (*node.input, *node.output) if name}
+        | set(initializers)
+        | protected_names
+    )
 
 
 def _validate_transpose_perm(tp_node: NodeProto, initializers: dict[str, TensorProto]) -> None:
@@ -65,6 +80,7 @@ def _create_gemm_fusion(
     weight: np.ndarray,
     bias: np.ndarray,
     initializers: dict[str, TensorProto],
+    used_names: set[str] | None = None,
 ) -> NodeProto:
     """Create Gemm node for rank-2 fusion.
 
@@ -82,8 +98,9 @@ def _create_gemm_fusion(
 
     :return: Gemm node
     """
-    weight_name = bn_node.input[1] + "_gemm"
-    bias_name = bn_node.input[2] + "_gemm"
+    used_names = set(initializers) if used_names is None else used_names
+    weight_name = _make_unique_name(bn_node.input[1] + "_gemm", used_names)
+    bias_name = _make_unique_name(bn_node.input[2] + "_gemm", used_names)
 
     weight_tensor = onnx.numpy_helper.from_array(weight, weight_name)
     bias_tensor = onnx.numpy_helper.from_array(bias, bias_name)
@@ -106,6 +123,7 @@ def _create_matmul_add_fusion(
     weight: np.ndarray,
     bias: np.ndarray,
     initializers: dict[str, TensorProto],
+    used_names: set[str] | None = None,
 ) -> tuple[NodeProto, NodeProto]:
     """Create MatMul+Add nodes for non-rank-2 fusion.
 
@@ -123,9 +141,10 @@ def _create_matmul_add_fusion(
 
     :return: Tuple of (MatMul node, Add node)
     """
-    weight_name = bn_node.input[1] + "_matmul"
-    bias_name = bn_node.input[2] + "_add"
-    matmul_output = bn_node.name + "_matmul_output"
+    used_names = set(initializers) if used_names is None else used_names
+    weight_name = _make_unique_name(bn_node.input[1] + "_matmul", used_names)
+    bias_name = _make_unique_name(bn_node.input[2] + "_add", used_names)
+    matmul_output = _make_unique_name(bn_node.name + "_matmul_output", used_names)
 
     weight_tensor = onnx.numpy_helper.from_array(weight, weight_name)
     bias_tensor = onnx.numpy_helper.from_array(bias, bias_name)
@@ -193,6 +212,16 @@ def _fuse_transpose_batchnorm_transpose(
             _validate_transpose_perm(tp_node1, initializers)
             _validate_transpose_perm(tp_node2, initializers)
 
+            protected_names = graph_output_names or set()
+            _privatize_node_initializer_inputs(
+                bn_node,
+                nodes,
+                initializers,
+                protected_names,
+                {1, 2, 3, 4},
+            )
+            used_names = _used_value_names(nodes, initializers, protected_names)
+
             epsilon, scale, bn_param_bias, mean, var = _get_batchnorm_params(
                 bn_node, initializers, remove_initializers=True
             )
@@ -209,11 +238,11 @@ def _fuse_transpose_batchnorm_transpose(
 
             if can_fuse:
                 new_node = _create_gemm_fusion(
-                    bn_node, tp_node1, tp_node2, weight, bias, initializers
+                    bn_node, tp_node1, tp_node2, weight, bias, initializers, used_names
                 )
             else:
                 matmul_node, add_node = _create_matmul_add_fusion(
-                    bn_node, tp_node1, tp_node2, weight, bias, initializers
+                    bn_node, tp_node1, tp_node2, weight, bias, initializers, used_names
                 )
                 new_nodes.append(matmul_node)
                 new_node = add_node

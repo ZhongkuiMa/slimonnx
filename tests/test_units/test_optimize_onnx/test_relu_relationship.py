@@ -11,6 +11,7 @@ from onnx import TensorProto, helper, numpy_helper
 from onnx.reference import ReferenceEvaluator
 
 from slimonnx import OptimizationConfig, SlimONNX
+from slimonnx.optimize_onnx._relu_relationship import _collapse_complementary_relu
 
 
 def _model(
@@ -18,6 +19,7 @@ def _model(
     negative_weight_delta: float = 0.0,
     second_scale: float = 1.0,
     fork_first_affine: bool = False,
+    expose_first_weight: bool = False,
 ) -> onnx.ModelProto:
     base_weight = np.array(
         [
@@ -71,6 +73,8 @@ def _model(
     if fork_first_affine:
         nodes.append(helper.make_node("Identity", ["first_affine"], ["fork"], name="fork"))
         outputs.append(helper.make_tensor_value_info("fork", TensorProto.FLOAT, [1, 4]))
+    if expose_first_weight:
+        outputs.append(helper.make_tensor_value_info("first_weight", TensorProto.FLOAT, [4, 3]))
     graph = helper.make_graph(
         nodes,
         "complementary_relu",
@@ -158,3 +162,33 @@ def test_rejects_forked_intermediate_value() -> None:
         "Relu": 2,
         "Identity": 1,
     }
+
+
+def test_rejects_observable_initializer_mutation() -> None:
+    """A public weight prevents the destructive complementary collapse."""
+    model = _model(expose_first_weight=True)
+    nodes = list(model.graph.node)
+    initializers = {value.name: value for value in model.graph.initializer}
+    for node in (nodes[0], nodes[2]):
+        node.ClearField("attribute")
+    for name in ("first_weight", "second_weight"):
+        value = numpy_helper.to_array(initializers[name]).T.copy()
+        initializers[name] = numpy_helper.from_array(value, name)
+    expected_first_weight = numpy_helper.to_array(initializers["first_weight"]).copy()
+
+    rewritten, rewritten_initializers = _collapse_complementary_relu(
+        nodes,
+        initializers,
+        {"output", "first_weight"},
+    )
+
+    assert [node.op_type for node in rewritten] == [
+        "Gemm",
+        "Relu",
+        "Gemm",
+        "Relu",
+    ]
+    np.testing.assert_array_equal(
+        numpy_helper.to_array(rewritten_initializers["first_weight"]),
+        expected_first_weight,
+    )

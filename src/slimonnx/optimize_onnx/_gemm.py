@@ -8,6 +8,7 @@ from onnx import NodeProto, TensorProto
 
 from slimonnx._constants import DEFAULT_GEMM_ALPHA, DEFAULT_GEMM_BETA
 from slimonnx.optimize_onnx._onnx_attrs import get_onnx_attrs
+from slimonnx.optimize_onnx._utils import _make_unique_name
 
 
 def _normalize_gemm_matrix_input(
@@ -16,6 +17,7 @@ def _normalize_gemm_matrix_input(
     should_transpose: bool,
     initializers: dict[str, TensorProto],
     unique_suffix: str,
+    used_names: set[str] | None = None,
 ) -> tuple[str, float, int]:
     """Normalize a single Gemm matrix input (weight or variable).
 
@@ -46,7 +48,8 @@ def _normalize_gemm_matrix_input(
         array = array * scale
         scale = 1.0
 
-    new_name = f"{input_name}_{unique_suffix}"
+    used_names = set(initializers) if used_names is None else used_names
+    new_name = _make_unique_name(f"{input_name}_{unique_suffix}", used_names)
     new_initializer = onnx.numpy_helper.from_array(array, new_name)
     initializers[new_name] = new_initializer
 
@@ -58,6 +61,7 @@ def _normalize_gemm_bias_input(
     beta: float,
     initializers: dict[str, TensorProto],
     unique_suffix: str,
+    used_names: set[str] | None = None,
 ) -> tuple[str, float]:
     """Normalize Gemm bias input.
 
@@ -81,7 +85,8 @@ def _normalize_gemm_bias_input(
         array = array * beta
         beta = 1.0
 
-    new_name = f"{input_name}_{unique_suffix}"
+    used_names = set(initializers) if used_names is None else used_names
+    new_name = _make_unique_name(f"{input_name}_{unique_suffix}", used_names)
     new_initializer = onnx.numpy_helper.from_array(array, new_name)
     initializers[new_name] = new_initializer
 
@@ -113,6 +118,11 @@ def _simplify_gemm(
     """
     new_nodes = []
     gemm_count = 0
+    used_names = (
+        {name for node in nodes for name in (*node.input, *node.output) if name}
+        | set(initializers)
+        | (graph_output_names or set())
+    )
 
     for node in nodes:
         if node.op_type != "Gemm":
@@ -129,15 +139,15 @@ def _simplify_gemm(
 
         # Normalize each input
         input_0, alpha, trans_a = _normalize_gemm_matrix_input(
-            node.input[0], alpha, trans_a == 1, initializers, unique_suffix
+            node.input[0], alpha, trans_a == 1, initializers, unique_suffix, used_names
         )
 
         input_1, alpha, trans_b = _normalize_gemm_matrix_input(
-            node.input[1], alpha, trans_b == 1, initializers, unique_suffix
+            node.input[1], alpha, trans_b == 1, initializers, unique_suffix, used_names
         )
 
         input_2, beta = (
-            _normalize_gemm_bias_input(node.input[2], beta, initializers, unique_suffix)
+            _normalize_gemm_bias_input(node.input[2], beta, initializers, unique_suffix, used_names)
             if len(node.input) > 2
             else (None, beta)
         )

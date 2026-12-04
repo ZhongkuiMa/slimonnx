@@ -8,7 +8,7 @@ from typing import Any
 
 import numpy as np
 import pytest
-from onnx import helper
+from onnx import helper, numpy_helper
 
 from slimonnx.optimize_onnx._bn_transpose import (
     _can_fuse_to_gemm,
@@ -143,6 +143,33 @@ class TestCreateGemmFusion:
         # Should have weight and bias initializers
         assert "bn_scale_gemm" in initializers
         assert "bn_bias_gemm" in initializers
+
+    def test_reserves_derived_initializer_names(self):
+        """A pre-existing derived name remains owned by its original value."""
+        bn_node = helper.make_node(
+            "BatchNormalization",
+            ["t1_out", "bn_scale", "bn_bias", "bn_mean", "bn_var"],
+            ["bn_out"],
+        )
+        tp_node1 = helper.make_node("Transpose", ["X"], ["t1_out"])
+        tp_node2 = helper.make_node("Transpose", ["bn_out"], ["Y"])
+        sentinel = create_initializer("bn_scale_gemm", np.array([7.0], dtype=np.float32))
+        initializers = {sentinel.name: sentinel}
+
+        gemm = _create_gemm_fusion(
+            bn_node,
+            tp_node1,
+            tp_node2,
+            np.eye(3, dtype=np.float32),
+            np.ones(3, dtype=np.float32),
+            initializers,
+        )
+
+        np.testing.assert_array_equal(
+            numpy_helper.to_array(initializers["bn_scale_gemm"]),
+            np.array([7.0], dtype=np.float32),
+        )
+        assert gemm.input[1] == "bn_scale_gemm_1"
 
 
 class TestCreateMatmulAddFusion:
@@ -338,3 +365,38 @@ class TestFuseTransposeBatchnormTranspose:
         assert len(result) < len(nodes)
         # Check that new initializers exist
         assert len(initializers_dict) > 0
+
+    def test_preserves_observable_batchnorm_initializers(self):
+        """Fusion copies parameters before consuming a public initializer."""
+        initializers = {
+            name: create_initializer(name, value)
+            for name, value in {
+                "bn_scale": np.array([2.0, 3.0], dtype=np.float32),
+                "bn_bias": np.zeros(2, dtype=np.float32),
+                "bn_mean": np.zeros(2, dtype=np.float32),
+                "bn_var": np.ones(2, dtype=np.float32),
+            }.items()
+        }
+        nodes = [
+            helper.make_node("Transpose", ["X"], ["t1"], perm=[0, 2, 1]),
+            helper.make_node(
+                "BatchNormalization",
+                ["t1", "bn_scale", "bn_bias", "bn_mean", "bn_var"],
+                ["bn"],
+            ),
+            helper.make_node("Transpose", ["bn"], ["Y"], perm=[0, 2, 1]),
+        ]
+
+        result = _fuse_transpose_batchnorm_transpose(
+            nodes,
+            initializers,
+            data_shapes={"X": [3, 2]},
+            graph_output_names={"bn_scale"},
+        )
+
+        assert [node.op_type for node in result] == ["Gemm"]
+        np.testing.assert_array_equal(
+            numpy_helper.to_array(initializers["bn_scale"]),
+            np.array([2.0, 3.0], dtype=np.float32),
+        )
+        assert result[0].input[1] != "bn_scale"

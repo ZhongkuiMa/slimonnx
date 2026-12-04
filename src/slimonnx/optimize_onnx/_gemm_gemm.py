@@ -6,7 +6,7 @@ __all__ = ["_fuse_gemm_gemm"]
 import onnx
 from onnx import NodeProto, TensorProto
 
-from slimonnx.optimize_onnx._utils import _get_gemm_params
+from slimonnx.optimize_onnx._utils import _get_gemm_params, _privatize_node_initializer_inputs
 
 
 def _count_node_connections(gemm_node: NodeProto, nodes: list[NodeProto]) -> tuple[int, int]:
@@ -179,6 +179,14 @@ def _fuse_gemm_gemm(
             continue
 
         group = fused_groups[group_start_map[node.output[0]]]
+        for gemm_node in group:
+            _privatize_node_initializer_inputs(
+                gemm_node,
+                nodes,
+                initializers,
+                graph_output_names or set(),
+                {1, 2},
+            )
         fused_node = _fuse_gemm_group(group, initializers)
         new_nodes.append(fused_node)
 

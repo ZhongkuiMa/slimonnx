@@ -289,6 +289,37 @@ class TestCreateFlattenGemmNodes:
         assert weight_array.shape == (12, 4)
 
 
+def test_conv_simplification_preserves_observable_weight():
+    """A public Conv weight is copied before Flatten-Gemm reshapes it."""
+    first_weight = np.ones((3, 1, 1, 1), dtype=np.float32)
+    observable_weight = np.arange(24, dtype=np.float32).reshape(2, 3, 2, 2)
+    initializers = {
+        "W0": create_initializer("W0", first_weight),
+        "W1": create_initializer("W1", observable_weight),
+    }
+    nodes = [
+        helper.make_node("Conv", ["X", "W0"], ["C0"], name="conv0"),
+        helper.make_node("Conv", ["C0", "W1"], ["C1"], name="conv1"),
+        helper.make_node("Relu", ["C1"], ["Y"], name="relu"),
+    ]
+
+    result = _simplify_conv_to_flatten_gemm(
+        nodes,
+        initializers,
+        {"C0": [1, 3, 2, 2]},
+        {"W1"},
+    )
+
+    assert [node.op_type for node in result] == ["Conv", "Flatten", "Gemm", "Relu"]
+    gemm = result[2]
+    assert gemm.input[1] != "W1"
+    np.testing.assert_array_equal(
+        onnx.numpy_helper.to_array(initializers["W1"]),
+        observable_weight,
+    )
+    assert onnx.numpy_helper.to_array(initializers[gemm.input[1]]).shape == (12, 2)
+
+
 class TestValidateConvSimplificationMultipleSuccessors:
     """Test _validate_conv_simplification with multiple successors."""
 

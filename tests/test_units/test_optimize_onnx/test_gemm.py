@@ -10,9 +10,10 @@ from _helpers import (
     create_minimal_onnx_model,
     create_tensor_value_info,
 )
-from onnx import helper
+from onnx import helper, numpy_helper
 
 from slimonnx.optimize_onnx import optimize_onnx
+from slimonnx.optimize_onnx._gemm import _simplify_gemm
 
 
 class TestGemmNormalization:
@@ -48,6 +49,22 @@ class TestGemmNormalization:
 
         optimized = optimize_onnx(model, has_batch_dim=True)
         assert optimized
+
+    def test_derived_initializer_name_collision_is_reserved(self):
+        """Normalization never overwrites an occupied suffixed value name."""
+        weight = create_initializer("B", np.eye(3, 2, dtype=np.float32))
+        bias = create_initializer("C", np.zeros(2, dtype=np.float32))
+        sentinel = create_initializer("B_0", np.array([9.0], dtype=np.float32))
+        initializers = {value.name: value for value in (weight, bias, sentinel)}
+        node = helper.make_node("Gemm", ["X", "B", "C"], ["Y"], alpha=2.0)
+
+        result = _simplify_gemm([node], initializers, {"B_0"})
+
+        assert result[0].input[1] == "B_0_1"
+        np.testing.assert_array_equal(
+            numpy_helper.to_array(initializers["B_0"]),
+            np.array([9.0], dtype=np.float32),
+        )
 
     def test_gemm_with_alpha(self):
         """Gemm with alpha attribute."""

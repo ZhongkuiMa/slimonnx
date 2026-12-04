@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from onnx import helper
+from onnx import helper, numpy_helper
 
 from slimonnx.optimize_onnx._gemm_gemm import (
     _count_node_connections,
@@ -223,3 +223,25 @@ class TestFuseGemmGemm:
             assert len(result) == expected_len
         else:
             assert len(result) >= expected_len
+
+    def test_preserves_observable_initializer(self):
+        """Fusion privatizes a weight that is also a graph output."""
+        original_weight = np.arange(12, dtype=np.float32).reshape(3, 4)
+        initializers_list = [
+            create_initializer("W1", original_weight),
+            create_initializer("B1", np.zeros(4, dtype=np.float32)),
+            create_initializer("W2", np.ones((4, 2), dtype=np.float32)),
+            create_initializer("B2", np.zeros(2, dtype=np.float32)),
+        ]
+        gemm1 = helper.make_node("Gemm", ["X", "W1", "B1"], ["Y"])
+        gemm2 = helper.make_node("Gemm", ["Y", "W2", "B2"], ["Z"])
+        initializers = {value.name: value for value in initializers_list}
+
+        result = _fuse_gemm_gemm([gemm1, gemm2], initializers, {"W1"})
+
+        assert len(result) == 1
+        assert result[0].input[1] != "W1"
+        np.testing.assert_array_equal(
+            numpy_helper.to_array(initializers["W1"]),
+            original_weight,
+        )

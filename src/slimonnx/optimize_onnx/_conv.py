@@ -8,7 +8,12 @@ import onnx
 from onnx import NodeProto, TensorProto
 
 from slimonnx.optimize_onnx._constants import AUTO_PAD_NOTSET
-from slimonnx.optimize_onnx._utils import _get_conv_params, _is_only_next_node
+from slimonnx.optimize_onnx._utils import (
+    _get_conv_params,
+    _is_only_next_node,
+    _make_unique_name,
+    _privatize_node_initializer_inputs,
+)
 
 
 def _can_simplify_conv(
@@ -75,7 +80,10 @@ def _validate_conv_simplification(
 
 
 def _create_flatten_gemm_nodes(
-    conv_node: NodeProto, weight: np.ndarray, initializers: dict[str, TensorProto]
+    conv_node: NodeProto,
+    weight: np.ndarray,
+    initializers: dict[str, TensorProto],
+    used_names: set[str] | None = None,
 ) -> tuple[NodeProto, NodeProto]:
     """Create Flatten and Gemm nodes to replace Conv.
 
@@ -84,13 +92,15 @@ def _create_flatten_gemm_nodes(
     :param initializers: Initializers dictionary
     :return: Tuple of (flatten_node, gemm_node)
     """
-    # Flatten the weight and store the new weight in the initializers
+    used_names = set(initializers) if used_names is None else used_names
+
+    # Flatten the private weight and store it under the Conv input name.
     weight_reshaped = weight.reshape(weight.shape[0], -1).T
     new_weight_initer = onnx.numpy_helper.from_array(weight_reshaped, conv_node.input[1])
     initializers[conv_node.input[1]] = new_weight_initer
 
     # Create a flatten node
-    middle_output_name = conv_node.output[0] + "_flatten"
+    middle_output_name = _make_unique_name(conv_node.output[0] + "_flatten", used_names)
     flatten_node = NodeProto(
         name=conv_node.name + "_flatten",
         op_type="Flatten",
@@ -100,7 +110,11 @@ def _create_flatten_gemm_nodes(
 
     # Create a new Gemm node.  Handle bias-less Conv layers by synthesising
     # a zero bias initializer.
-    bias_name = conv_node.input[2] if len(conv_node.input) > 2 else conv_node.input[1] + "_bias"
+    bias_name = (
+        conv_node.input[2]
+        if len(conv_node.input) > 2
+        else _make_unique_name(conv_node.input[1] + "_bias", used_names)
+    )
     if len(conv_node.input) < 3:
         bias_array = np.zeros(weight.shape[0], dtype=weight.dtype)
         initializers[bias_name] = onnx.numpy_helper.from_array(bias_array, bias_name)
@@ -176,10 +190,26 @@ def _simplify_conv_to_flatten_gemm(
 
             weight = conv_nodes_to_replaced_args[pre_node.name]
 
+            protected_names = graph_output_names or set()
+            _privatize_node_initializer_inputs(
+                pre_node,
+                nodes,
+                initializers,
+                protected_names,
+                {1, 2},
+            )
+            used_names = (
+                {name for graph_node in nodes for name in (*graph_node.input, *graph_node.output)}
+                | set(initializers)
+                | protected_names
+            )
+
             # Pop the Conv node that is the pre_node
             new_nodes.pop()
 
-            flatten_node, gemm_node = _create_flatten_gemm_nodes(pre_node, weight, initializers)
+            flatten_node, gemm_node = _create_flatten_gemm_nodes(
+                pre_node, weight, initializers, used_names
+            )
             new_nodes.append(flatten_node)
             new_nodes.append(gemm_node)
 
