@@ -20,9 +20,8 @@ import numpy as np
 
 # Read-only view to prevent accidental mutation of this lookup table by
 # any caller in the subpackage. ``MappingProxyType`` raises ``TypeError``
-# on assignment / deletion. Note: bfloat16 (ONNX dtype 16) is approximated
-# as float16 -- numpy has no native bfloat16, and downstream fusion math
-# runs at fp32 anyway.
+# on assignment / deletion. ONNX types without an exact NumPy representation
+# are handled explicitly by the operation that produces them.
 ONNX_DTYPE_TO_NUMPY: MappingProxyType[int, type] = MappingProxyType(
     {
         1: np.float32,
@@ -40,7 +39,6 @@ ONNX_DTYPE_TO_NUMPY: MappingProxyType[int, type] = MappingProxyType(
         13: np.uint64,
         14: np.complex64,
         15: np.complex128,
-        16: np.float16,
     }
 )
 

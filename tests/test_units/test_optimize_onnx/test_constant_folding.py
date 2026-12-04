@@ -71,6 +71,17 @@ class TestExecuteRange:
         result = _execute_range(node, initializers)
         assert result is None
 
+    def test_rejects_non_scalar_input(self):
+        """Range cannot fold when an input carries more than one value."""
+        initializers = {
+            "start": create_initializer("start", np.array([0.0, 1.0], dtype=np.float32)),
+            "limit": create_initializer("limit", np.array([10.0], dtype=np.float32)),
+            "delta": create_initializer("delta", np.array([2.0], dtype=np.float32)),
+        }
+        node = helper.make_node("Range", inputs=["start", "limit", "delta"], outputs=["Y"])
+
+        assert _execute_range(node, initializers) is None
+
 
 class TestExecuteReduceSum:
     """Test _execute_reduce_sum function."""
@@ -341,6 +352,14 @@ class TestExecuteTypeAndLogicOps:
         assert result is not None
         assert result.dtype == np.float32
 
+    def test_rejects_unsupported_cast_dtype(self):
+        """An unknown ONNX dtype must not be approximated during folding."""
+        data = create_initializer("data", np.array([1.0, 2.0], dtype=np.float32))
+        node = helper.make_node("Cast", inputs=["data"], outputs=["Y"], to=9999)
+
+        with pytest.raises(ValueError, match="Unsupported Cast dtype: 9999"):
+            _execute_type_and_logic_ops(node, {"data": data}, {})
+
     def test_produces_elementwise_equality_mask(self):
         """Test Equal operation."""
         a = create_initializer("a", np.array([1, 2, 3], dtype=np.int32))
@@ -384,6 +403,15 @@ class TestExecuteTypeAndLogicOps:
         assert result is not None
         assert result.shape == (2, 3)
 
+    def test_broadcasts_scalar_to_vector_shape(self):
+        """Scalar shape metadata is normalized before Expand broadcasts."""
+        data = create_initializer("data", np.array(5.0, dtype=np.float32))
+        node = helper.make_node("Expand", inputs=["data"], outputs=["Y"])
+
+        result = _execute_type_and_logic_ops(node, {"data": data}, {"Y": 3})
+
+        assert np.array_equal(result, np.array([5.0, 5.0, 5.0], dtype=np.float32))
+
     def test_unknown_logic_op(self):
         """Test unknown logic operation returns None."""
         data = create_initializer("data", np.array([1], dtype=np.float32))
@@ -421,6 +449,88 @@ class TestExecuteShapeManipulationOps:
 
         result = _execute_shape_manipulation_ops(node, initializers, {}, {})
         assert result is None
+
+    def test_gathers_indexed_constant_values(self):
+        """Gather folds the selected values rather than shape metadata."""
+        data = create_initializer("data", np.array([1.0, 2.0, 3.0, 4.0], dtype=np.float32))
+        indices = create_initializer("indices", np.array([0, 2, 3], dtype=np.int64), "int64")
+        node = helper.make_node("Gather", ["data", "indices"], ["Y"], axis=0)
+
+        result = _execute_shape_manipulation_ops(
+            node,
+            {"data": data, "indices": indices},
+            {},
+            {},
+        )
+
+        assert np.array_equal(result, np.array([1.0, 3.0, 4.0], dtype=np.float32))
+
+    @pytest.mark.parametrize(
+        ("data", "inputs", "parameters", "expected"),
+        [
+            pytest.param(
+                np.arange(6, dtype=np.float32),
+                ["data", "starts", "ends"],
+                {"starts": [1], "ends": [4]},
+                np.array([1.0, 2.0, 3.0], dtype=np.float32),
+                id="default_axis_and_step",
+            ),
+            pytest.param(
+                np.arange(12, dtype=np.float32).reshape(3, 4),
+                ["data", "starts", "ends", "axes"],
+                {"starts": [1], "ends": [3], "axes": [1]},
+                np.arange(12, dtype=np.float32).reshape(3, 4)[:, 1:3],
+                id="explicit_axis",
+            ),
+            pytest.param(
+                np.arange(10, dtype=np.float32),
+                ["data", "starts", "ends", "axes", "steps"],
+                {"starts": [1], "ends": [8], "axes": [0], "steps": [2]},
+                np.arange(10, dtype=np.float32)[1:8:2],
+                id="explicit_step",
+            ),
+        ],
+    )
+    def test_slices_constant_values(self, data, inputs, parameters, expected):
+        """Slice honors default and explicit axis/step inputs."""
+        initializers = {"data": create_initializer("data", data)}
+        initializers.update(
+            {
+                name: create_initializer(name, np.array(values, dtype=np.int64), "int64")
+                for name, values in parameters.items()
+            }
+        )
+        node = helper.make_node("Slice", inputs, ["Y"])
+
+        result = _execute_shape_manipulation_ops(node, initializers, {}, {})
+
+        assert np.array_equal(result, expected)
+
+    @pytest.mark.parametrize(
+        ("data", "axes", "expected_shape"),
+        [
+            pytest.param(np.arange(3, dtype=np.float32), [0], (1, 3), id="single_axis"),
+            pytest.param(
+                np.arange(4, dtype=np.float32).reshape(2, 2),
+                [0, 3],
+                (1, 2, 2, 1),
+                id="multiple_axes",
+            ),
+        ],
+    )
+    def test_unsqueezes_constant_values(self, data, axes, expected_shape):
+        """Unsqueeze folds both one-axis and multi-axis input forms."""
+        initializers = {
+            "data": create_initializer("data", data),
+            "axes": create_initializer("axes", np.array(axes, dtype=np.int64), "int64"),
+        }
+        node = helper.make_node("Unsqueeze", ["data", "axes"], ["Y"])
+
+        result = _execute_shape_manipulation_ops(node, initializers, {}, {})
+
+        assert result is not None
+        assert result.shape == expected_shape
+        assert np.array_equal(result, np.expand_dims(data, axis=tuple(axes)))
 
 
 class TestExecuteAggregationOps:
@@ -570,6 +680,20 @@ class TestFuseConstantNodes:
         assert len(new_nodes) == 1
         assert new_nodes[0].op_type == "Relu"
 
+    def test_preserves_unsupported_node_with_constant_inputs(self):
+        """Foldability alone must not delete an operation the executor cannot run."""
+        data = create_initializer("data", np.array([1.0], dtype=np.float32))
+        node = helper.make_node("UnsupportedOp", ["data"], ["Y"])
+
+        new_nodes, new_initializers = _fuse_constant_nodes(
+            [node],
+            {"data": data},
+            {},
+        )
+
+        assert list(new_nodes) == [node]
+        assert new_initializers == {"data": data}
+
     def test_constant_concat_preserves_values_end_to_end(self):
         """The optimized model executes the folded constant data values."""
         x = create_tensor_value_info("X", "float32", [5])
@@ -661,3 +785,61 @@ class TestFuseConstantNodes:
         ]
         output = run_onnx_model(optimized, {})[0]
         assert np.array_equal(output, np.array([-2, -2], dtype=np.int32))
+
+    def test_folded_bfloat16_cast_preserves_declared_type_and_rounding(self):
+        """A folded Cast emits BFLOAT16 data instead of a FLOAT16 approximation."""
+        values = np.array(
+            [
+                0.0,
+                1.0,
+                -2.5,
+                np.inf,
+                -np.inf,
+                np.nan,
+                1.00390625,
+                1.01171875,
+            ],
+            dtype=np.float32,
+        )
+        data = create_initializer("data", values)
+        output = helper.make_tensor_value_info("Y", TensorProto.BFLOAT16, [len(values)])
+        cast_node = helper.make_node(
+            "Cast",
+            inputs=["data"],
+            outputs=["Y"],
+            to=TensorProto.BFLOAT16,
+        )
+        model = create_minimal_onnx_model([cast_node], [], [output], [data])
+        assert model.graph.node[0].op_type == "Cast"
+        assert model.graph.node[0].attribute[0].i == TensorProto.BFLOAT16
+
+        optimized = optimize_onnx(
+            model,
+            constant_folding=True,
+            simplify_gemm=True,
+            has_batch_dim=False,
+        )
+
+        assert list(optimized.graph.node) == []
+        assert optimized.graph.output[0].type.tensor_type.elem_type == TensorProto.BFLOAT16
+        assert len(optimized.graph.initializer) == 1
+        initializer = optimized.graph.initializer[0]
+        assert initializer.name == "Y"
+        assert initializer.data_type == TensorProto.BFLOAT16
+        assert list(initializer.int32_data) == [
+            0x0000,
+            0x3F80,
+            0xC020,
+            0x7F80,
+            0xFF80,
+            0x7FC0,
+            0x3F80,
+            0x3F82,
+        ]
+        decoded = onnx.numpy_helper.to_array(initializer)
+        expected = np.array(
+            [0.0, 1.0, -2.5, np.inf, -np.inf, np.nan, 1.0, 1.015625],
+            dtype=np.float32,
+        )
+        np.testing.assert_array_equal(decoded, expected)
+        onnx.checker.check_model(optimized)

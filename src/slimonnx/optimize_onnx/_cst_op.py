@@ -12,6 +12,8 @@ from onnx import NodeProto, TensorProto
 from slimonnx.optimize_onnx._constants import ONNX_DTYPE_TO_NUMPY
 from slimonnx.optimize_onnx._onnx_attrs import get_onnx_attrs
 
+_ConstantValue = np.ndarray | TensorProto
+
 
 def _ensure_shape_is_list(shape: int | list[int]) -> list[int]:
     """Convert scalar shape to list if needed.
@@ -392,7 +394,7 @@ def _execute_elementwise_ops(
 
 def _execute_type_and_logic_ops(
     node: NodeProto, initializers: dict[str, TensorProto], shapes: dict[str, int | list[int]]
-) -> np.ndarray | None:
+) -> _ConstantValue | None:
     """Execute type conversion and logic operations.
 
     :param node: Node to execute.
@@ -408,6 +410,13 @@ def _execute_type_and_logic_ops(
     if op_type == "Cast":
         target_dtype = get_onnx_attrs(node, initializers)["to"]
         value = onnx.numpy_helper.to_array(initializers[node.input[0]])
+        if target_dtype == TensorProto.BFLOAT16:
+            return onnx.helper.make_tensor(
+                node.output[0],
+                TensorProto.BFLOAT16,
+                value.shape,
+                value.reshape(-1).tolist(),
+            )
         if target_dtype not in ONNX_DTYPE_TO_NUMPY:
             raise ValueError(f"Unsupported Cast dtype: {target_dtype}")
         return value.astype(ONNX_DTYPE_TO_NUMPY[target_dtype])
@@ -437,7 +446,7 @@ def _execute_constant_operation(
     initializers: dict[str, TensorProto],
     shapes: dict[str, int | list[int]],
     nodes_dict: dict[str, NodeProto],
-) -> np.ndarray | None:
+) -> _ConstantValue | None:
     """Execute a constant operation and return the result.
 
     :param node: Node to execute.
@@ -500,7 +509,7 @@ def _fuse_constant_nodes(
 
     for node in nodes:
         op_type = node.op_type
-        value: np.ndarray | None = None
+        value: _ConstantValue | None = None
 
         if op_type == "Shape":
             source_shape = shapes.get(node.input[0])
@@ -526,7 +535,11 @@ def _fuse_constant_nodes(
         if value is None:
             continue
 
-        initializer = onnx.numpy_helper.from_array(value, node.output[0])
+        initializer = (
+            value
+            if isinstance(value, TensorProto)
+            else onnx.numpy_helper.from_array(value, node.output[0])
+        )
         initializers[node.output[0]] = initializer
         nodes_to_delete.append(node.output[0])
 
