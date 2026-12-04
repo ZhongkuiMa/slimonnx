@@ -6,6 +6,8 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import onnx
+import pytest
 from onnx import helper
 
 from slimonnx.optimize_onnx._bn_gemm import (
@@ -293,6 +295,7 @@ class TestFuseBnReshapeGemm:
 
         result = _fuse_bn_reshape_gemm(nodes, initializers)
         assert isinstance(result, list)
+
         assert len(result) <= 3
 
     def test_keeps_single_relu_when_no_bn_chain(self):
@@ -308,6 +311,7 @@ class TestFuseBnReshapeGemm:
 
         result = _fuse_bn_reshape_gemm(nodes, initializers)
         assert isinstance(result, list)
+
         assert len(result) == 1
 
     def test_fuses_two_chained_bn_reshape_gemm_patterns(self):
@@ -357,3 +361,86 @@ class TestFuseBnReshapeGemm:
 
         result = _fuse_bn_reshape_gemm(nodes, initializers)
         assert isinstance(result, list)
+
+
+@pytest.mark.parametrize(
+    ("fusion", "pattern"),
+    [
+        pytest.param(_fuse_bn_gemm, "bn_gemm", id="bn_gemm"),
+        pytest.param(_fuse_bn_reshape_gemm, "bn_reshape_gemm", id="bn_reshape_gemm"),
+        pytest.param(_fuse_gemm_reshape_bn, "gemm_reshape_bn", id="gemm_reshape_bn"),
+    ],
+)
+def test_bn_gemm_fusions_preserve_full_affine_semantics(fusion, pattern):
+    """Absorb Gemm scalars and BN affine terms exactly for every fusion order."""
+    alpha = 2.0
+    beta = 3.0
+    weight = np.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], dtype=np.float32)
+    bias = np.array([7.0, 8.0, 9.0], dtype=np.float32)
+    initializers = {
+        "W": create_initializer("W", weight),
+        "B": create_initializer("B", bias),
+    }
+
+    if pattern == "gemm_reshape_bn":
+        scale = np.array([2.0, 3.0, 4.0], dtype=np.float32)
+        bn_bias = np.array([11.0, 13.0, 17.0], dtype=np.float32)
+        mean = np.array([19.0, 23.0, 29.0], dtype=np.float32)
+        var = np.array([4.0, 9.0, 16.0], dtype=np.float32)
+        shape = np.array([1, 3, 1, 1], dtype=np.int64)
+        nodes = [
+            helper.make_node("Gemm", ["X", "W", "B"], ["G"], alpha=alpha, beta=beta),
+            helper.make_node("Reshape", ["G", "shape"], ["R"]),
+            helper.make_node(
+                "BatchNormalization",
+                ["R", "scale", "bn_bias", "mean", "var"],
+                ["Y"],
+                epsilon=0.0,
+            ),
+        ]
+    else:
+        scale = np.array([2.0, 3.0], dtype=np.float32)
+        bn_bias = np.array([11.0, 13.0], dtype=np.float32)
+        mean = np.array([19.0, 23.0], dtype=np.float32)
+        var = np.array([4.0, 9.0], dtype=np.float32)
+        shape = np.array([1, 2], dtype=np.int64)
+        bn = helper.make_node(
+            "BatchNormalization",
+            ["X", "scale", "bn_bias", "mean", "var"],
+            ["BN"],
+            epsilon=0.0,
+        )
+        gemm_input = "BN" if pattern == "bn_gemm" else "R"
+        gemm = helper.make_node("Gemm", [gemm_input, "W", "B"], ["Y"], alpha=alpha, beta=beta)
+        nodes = (
+            [bn, gemm]
+            if pattern == "bn_gemm"
+            else [bn, helper.make_node("Reshape", ["BN", "shape"], ["R"]), gemm]
+        )
+
+    initializers.update(
+        {
+            "scale": create_initializer("scale", scale),
+            "bn_bias": create_initializer("bn_bias", bn_bias),
+            "mean": create_initializer("mean", mean),
+            "var": create_initializer("var", var),
+            "shape": create_initializer("shape", shape),
+        }
+    )
+    bn_weight = scale / np.sqrt(var)
+    bn_offset = bn_bias - mean * bn_weight
+
+    result = fusion(nodes, initializers)
+
+    fused_gemm = next(node for node in result if node.op_type == "Gemm")
+    assert list(fused_gemm.attribute) == []
+    actual_weight = onnx.numpy_helper.to_array(initializers["W"])
+    actual_bias = onnx.numpy_helper.to_array(initializers["B"])
+    if pattern == "gemm_reshape_bn":
+        expected_weight = alpha * weight * bn_weight
+        expected_bias = beta * bias * bn_weight + bn_offset
+    else:
+        expected_weight = alpha * bn_weight[:, None] * weight
+        expected_bias = beta * bias + alpha * (bn_offset @ weight)
+    np.testing.assert_allclose(actual_weight, expected_weight, rtol=0, atol=0)
+    np.testing.assert_allclose(actual_bias, expected_bias, rtol=0, atol=0)

@@ -41,7 +41,7 @@ def _fuse_gemm_reshape_bn(
             new_nodes.pop()
 
             bn_node, reshape_node, gemm_node = node, pre_node, pre_pre_node
-            _alpha, _beta, trans_a, trans_b, weight, bias = _get_gemm_params(
+            alpha, beta, trans_a, trans_b, weight, bias = _get_gemm_params(
                 gemm_node, initializers, remove_initializers=True
             )
             epsilon, scale, bn_param_bias, mean, var = _get_batchnorm_params(
@@ -76,9 +76,13 @@ def _fuse_gemm_reshape_bn(
             bn_weight, bn_bias = compute_batchnorm_fusion_params(
                 epsilon, scale, bn_param_bias, mean, var, target_dtype
             )
-            new_weight = (weight * bn_weight.reshape(1, -1, 1, 1)).astype(target_dtype, copy=False)
-            new_bias = (bias + bn_bias.reshape(-1, 1, 1)).astype(target_dtype, copy=False)
-            new_weight = new_weight.reshape((-1, num_features)).T
+            new_weight = (alpha * weight * bn_weight.reshape(1, -1, 1, 1)).astype(
+                target_dtype, copy=False
+            )
+            new_bias = (
+                beta * bias * bn_weight.reshape(-1, 1, 1) + bn_bias.reshape(-1, 1, 1)
+            ).astype(target_dtype, copy=False)
+            new_weight = new_weight.reshape((-1, num_features))
             new_bias = new_bias.reshape((num_features,))
 
             new_weight_name = gemm_node.input[1]
@@ -132,7 +136,7 @@ def _fuse_bn_reshape_gemm(
             new_nodes.pop()
             new_nodes.pop()
             bn_node, reshape_node, gemm_node = pre_pre_node, pre_node, node
-            _alpha, _beta, trans_a, trans_b, weight, bias = _get_gemm_params(
+            alpha, beta, trans_a, trans_b, weight, bias = _get_gemm_params(
                 gemm_node, initializers, remove_initializers=True
             )
             epsilon, scale, bn_param_bias, mean, var = _get_batchnorm_params(
@@ -164,11 +168,13 @@ def _fuse_bn_reshape_gemm(
             bn_weight, bn_bias = compute_batchnorm_fusion_params(
                 epsilon, scale, bn_param_bias, mean, var, target_dtype
             )
-            new_weight = (bn_weight.reshape(-1, 1, 1) * weight).astype(target_dtype, copy=False)
-            new_bias = (bias + np.sum(bn_bias.reshape(-1, 1, 1) * weight, axis=(0, 1))).astype(
+            new_weight = (alpha * bn_weight.reshape(-1, 1, 1) * weight).astype(
                 target_dtype, copy=False
             )
-            new_weight = new_weight.reshape(*gemm_shape).T
+            new_bias = (
+                beta * bias + alpha * np.sum(bn_bias.reshape(-1, 1, 1) * weight, axis=(0, 1))
+            ).astype(target_dtype, copy=False)
+            new_weight = new_weight.reshape(*gemm_shape)
 
             new_weight_name = gemm_node.input[1]
             new_bias_name = gemm_node.input[2]
@@ -218,7 +224,7 @@ def _fuse_bn_gemm(
             new_nodes.pop()
 
             gemm_node, bn_node = node, pre_node
-            _alpha, _beta, trans_a, trans_b, weight, bias = _get_gemm_params(
+            alpha, beta, trans_a, trans_b, weight, bias = _get_gemm_params(
                 gemm_node, initializers, remove_initializers=True
             )
             epsilon, scale, bn_param_bias, mean, var = _get_batchnorm_params(
@@ -242,10 +248,12 @@ def _fuse_bn_gemm(
             bn_weight, bn_bias = compute_batchnorm_fusion_params(
                 epsilon, scale, bn_param_bias, mean, var, target_dtype
             )
-            new_weight = (bn_weight.reshape(-1, 1) * weight).astype(target_dtype, copy=False)
-            new_bias = (bias + np.sum(bn_bias.reshape(-1, 1) * weight, axis=0)).astype(
+            new_weight = (alpha * bn_weight.reshape(-1, 1) * weight).astype(
                 target_dtype, copy=False
             )
+            new_bias = (
+                beta * bias + alpha * np.sum(bn_bias.reshape(-1, 1) * weight, axis=0)
+            ).astype(target_dtype, copy=False)
 
             new_weight_name = gemm_node.input[1]
             new_bias_name = gemm_node.input[2]
