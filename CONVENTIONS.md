@@ -187,6 +187,8 @@ def clear_onnx_docstring(model: ModelProto) -> ModelProto:
 | 7.6 | `has_batch_dim: bool` is threaded through all optimization functions to handle batch-aware vs batch-agnostic shapes | ☐ |
 | 7.7 | Optimizations that depend on shape inference run after shape-based passes | ☐ |
 | 7.8 | A fusion that reuses an intermediate output name for a different value must invalidate that value's requested provenance. Only surviving equivalent tensor values may cross the serialized value-map boundary. | ☐ |
+| 7.9 | A fusion must preserve every declared graph output. An intermediate tensor that is also a graph output is an observable value, not a disposable single-consumer edge. | ☐ |
+| 7.10 | A fusion must absorb every semantic operator attribute before clearing attributes or replacing nodes, including affine scale factors and transpose flags. | ☐ |
 
 ---
 
@@ -213,6 +215,7 @@ def clear_onnx_docstring(model: ModelProto) -> ModelProto:
 | 9.3 | `onnx_checker.py` wraps `onnx.checker.check_model()` | ☐ |
 | 9.4 | `numerical_compare.py` compares outputs with `np.allclose(rtol=..., atol=...)`; uses `onnxruntime.InferenceSession` for inference | ☐ |
 | 9.5 | `DetectorSig.NS` and `NS_INIT` detectors silently skip when `data_shapes` is `None` — this degradation path is intentional | ☐ |
+| 9.6 | Validation requires exact input and output arity. Never use truncating iteration when comparing model signatures or runtime values. | ☐ |
 
 ---
 
