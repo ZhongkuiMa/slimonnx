@@ -38,9 +38,17 @@ class TestValidateTransposePerm:
         # Should not raise
         _validate_transpose_perm(tp_node, initializers)
 
-    def test_invalid_perm_raises(self):
+    @pytest.mark.parametrize(
+        "perm",
+        [
+            pytest.param([0, 1, 2], id="wrong_order"),
+            pytest.param([0, 2], id="matching_prefix"),
+            pytest.param([0, 2, 1, 3], id="matching_extension"),
+        ],
+    )
+    def test_invalid_perm_raises(self, perm):
         """Test that invalid transpose perm raises ValueError."""
-        tp_node = helper.make_node("Transpose", inputs=["X"], outputs=["Y"], perm=[0, 1, 2])
+        tp_node = helper.make_node("Transpose", inputs=["X"], outputs=["Y"], perm=perm)
         initializers: dict[str, Any] = {}
 
         # Should raise ValueError for unsupported perm
