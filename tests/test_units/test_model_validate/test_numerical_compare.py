@@ -8,7 +8,7 @@ from typing import Any
 
 import numpy as np
 import pytest
-from onnx import helper, save
+from onnx import TensorProto, helper, save
 
 # Add parent directory to sys.path for conftest imports
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -294,7 +294,7 @@ class TestGenerateTestInputs:
         bounds = ([0.0, 0.0, 0.0], [1.0, 1.0, 1.0])
         result = _generate_test_inputs(str(model_path), bounds, num_samples=2, seed=0)
         assert len(result) == 2
-        assert all("input" in r for r in result)
+        assert all("X" in r for r in result)
 
     def test_without_bounds(self, tmp_path):
         """Test generating random inputs without bounds."""
@@ -320,6 +320,23 @@ class TestGenerateTestInputs:
         save(model, str(model_path))
 
         with pytest.raises(ValueError, match="exactly one runtime input"):
+            _generate_test_inputs(
+                str(model_path),
+                ([0.0, 0.0], [1.0, 1.0]),
+                num_samples=1,
+                seed=0,
+            )
+
+    def test_bounds_reject_inexact_onnx_dtype(self, tmp_path):
+        """Bounds cannot turn BF16 into an invalid float32 runtime feed."""
+        x = helper.make_tensor_value_info("X", TensorProto.BFLOAT16, [2])
+        y = helper.make_tensor_value_info("Y", TensorProto.BFLOAT16, [2])
+        identity = helper.make_node("Identity", inputs=["X"], outputs=["Y"])
+        model = create_minimal_onnx_model([identity], [x], [y])
+        model_path = tmp_path / "bfloat16.onnx"
+        save(model, str(model_path))
+
+        with pytest.raises(ValueError, match="unsupported ONNX tensor type 16"):
             _generate_test_inputs(
                 str(model_path),
                 ([0.0, 0.0], [1.0, 1.0]),

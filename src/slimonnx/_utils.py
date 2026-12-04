@@ -7,20 +7,48 @@ __all__ = [
     "extract_nodes",
     "generate_random_inputs",
     "get_next_nodes_mapping",
+    "get_validation_numpy_dtype",
     "has_single_consumer",
     "load_test_data_from_file",
 ]
 
 from pathlib import Path
+from typing import Any
 
 import numpy as np
-from onnx import ModelProto, NodeProto, TensorProto, ValueInfoProto, helper
+from onnx import ModelProto, NodeProto, TensorProto, ValueInfoProto
 from shapeonnx import (
     convert_constant_to_initializer,
     get_initializers,
     get_input_nodes,
     get_output_nodes,
 )
+
+_VALIDATION_NUMPY_DTYPES: dict[int, np.dtype[Any]] = {
+    TensorProto.FLOAT: np.dtype(np.float32),
+    TensorProto.UINT8: np.dtype(np.uint8),
+    TensorProto.INT8: np.dtype(np.int8),
+    TensorProto.UINT16: np.dtype(np.uint16),
+    TensorProto.INT16: np.dtype(np.int16),
+    TensorProto.INT32: np.dtype(np.int32),
+    TensorProto.INT64: np.dtype(np.int64),
+    TensorProto.BOOL: np.dtype(np.bool_),
+    TensorProto.FLOAT16: np.dtype(np.float16),
+    TensorProto.DOUBLE: np.dtype(np.float64),
+    TensorProto.UINT32: np.dtype(np.uint32),
+    TensorProto.UINT64: np.dtype(np.uint64),
+}
+
+
+def get_validation_numpy_dtype(elem_type: int, input_name: str) -> np.dtype[Any]:
+    """Return an exact NumPy representation or reject the ONNX input type."""
+    dtype = _VALIDATION_NUMPY_DTYPES.get(elem_type)
+    if dtype is None:
+        raise ValueError(
+            f"Cannot generate validation input {input_name!r}: "
+            f"unsupported ONNX tensor type {elem_type}"
+        )
+    return dtype
 
 
 def clear_onnx_docstring(model: ModelProto) -> ModelProto:
@@ -164,13 +192,7 @@ def generate_random_inputs(
                 for d in input_info.type.tensor_type.shape.dim
             )
             elem_type = input_info.type.tensor_type.elem_type
-            try:
-                dtype = np.dtype(helper.tensor_dtype_to_np_dtype(elem_type))
-            except (KeyError, TypeError, ValueError, RuntimeError) as error:
-                raise ValueError(
-                    f"Cannot generate validation input {input_info.name!r}: "
-                    f"unsupported ONNX tensor type {elem_type}"
-                ) from error
+            dtype = get_validation_numpy_dtype(elem_type, input_info.name)
 
             input_array: np.ndarray
             if np.issubdtype(dtype, np.bool_):
@@ -179,15 +201,8 @@ def generate_random_inputs(
                 input_array = rng.integers(0, 10, size=shape).astype(dtype)
             elif np.issubdtype(dtype, np.floating):
                 input_array = rng.standard_normal(shape).astype(dtype)
-            elif np.issubdtype(dtype, np.complexfloating):
-                input_array = (rng.standard_normal(shape) + 1j * rng.standard_normal(shape)).astype(
-                    dtype
-                )
             else:
-                raise ValueError(
-                    f"Cannot generate validation input {input_info.name!r}: "
-                    f"unsupported numpy dtype {dtype}"
-                )
+                raise AssertionError(f"Unhandled validation dtype policy entry: {dtype}")
 
             input_dict[input_info.name] = input_array
 

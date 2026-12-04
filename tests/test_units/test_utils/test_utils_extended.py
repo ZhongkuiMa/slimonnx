@@ -109,6 +109,34 @@ class TestGenerateRandomInputsExtended:
         with pytest.raises(ValueError, match="unsupported ONNX tensor type 999"):
             generate_random_inputs(model, num_samples=1)
 
+    @pytest.mark.parametrize(
+        "proto_dtype",
+        [
+            pytest.param(TensorProto.BFLOAT16, id="bfloat16"),
+            pytest.param(TensorProto.FLOAT8E4M3FN, id="float8_e4m3fn"),
+            pytest.param(TensorProto.FLOAT8E4M3FNUZ, id="float8_e4m3fnuz"),
+            pytest.param(TensorProto.FLOAT8E5M2, id="float8_e5m2"),
+            pytest.param(TensorProto.FLOAT8E5M2FNUZ, id="float8_e5m2fnuz"),
+            pytest.param(TensorProto.UINT4, id="uint4"),
+            pytest.param(TensorProto.INT4, id="int4"),
+            pytest.param(TensorProto.COMPLEX64, id="complex64"),
+            pytest.param(TensorProto.COMPLEX128, id="complex128"),
+            pytest.param(TensorProto.STRING, id="string"),
+        ],
+    )
+    def test_generate_inexact_or_unsupported_dtype_fails_closed(self, proto_dtype):
+        """Storage-compatible NumPy dtypes cannot substitute ONNX semantics."""
+        graph = helper.make_graph(
+            [helper.make_node("Identity", inputs=["X"], outputs=["Y"])],
+            "test",
+            [helper.make_tensor_value_info("X", proto_dtype, [2])],
+            [helper.make_tensor_value_info("Y", proto_dtype, [2])],
+        )
+        model = helper.make_model(graph)
+
+        with pytest.raises(ValueError, match=f"unsupported ONNX tensor type {proto_dtype}"):
+            generate_random_inputs(model, num_samples=1)
+
     def test_seed_reproduces_random_inputs(self):
         """The same seed produces byte-identical multi-sample inputs."""
         graph = helper.make_graph(

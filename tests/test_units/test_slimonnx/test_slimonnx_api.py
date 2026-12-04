@@ -4,11 +4,12 @@ __docformat__ = "restructuredtext"
 
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 import onnx
 
 import slimonnx
-from slimonnx import OptimizationConfig, SlimONNX
+from slimonnx import OptimizationConfig, SlimONNX, ValidationConfig
 
 
 def test_public_api_is_exact() -> None:
@@ -350,6 +351,29 @@ class TestSlimONNXValidateOutputs:
         finally:
             Path(path1).unlink(missing_ok=True)
             Path(path2).unlink(missing_ok=True)
+
+    def test_validation_seed_reaches_input_generation(self, slim_onnx):
+        """The public validation config controls deterministic sampling."""
+        validation = ValidationConfig(seed=41)
+        report = {"all_match": True}
+
+        with mock.patch(
+            "slimonnx.model_validate.compare_model_outputs",
+            return_value=report,
+        ) as compare:
+            result = slim_onnx.validate_outputs("original.onnx", "optimized.onnx", validation)
+
+        assert result is report
+        compare.assert_called_once_with(
+            "original.onnx",
+            "optimized.onnx",
+            input_bounds=None,
+            test_data_path=None,
+            num_samples=5,
+            seed=41,
+            rtol=1e-5,
+            atol=1e-6,
+        )
 
 
 class TestSlimONNXIntegration:

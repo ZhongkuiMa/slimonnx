@@ -20,6 +20,7 @@ def generate_inputs_from_bounds(
     num_samples: int = 5,
     seed: int | None = 0,
     dtype: np.dtype | type = np.float32,
+    input_name: str = "input",
 ) -> list[dict[str, np.ndarray]]:
     """Generate test inputs from lower/upper bounds.
 
@@ -32,6 +33,8 @@ def generate_inputs_from_bounds(
     :param seed: Seed for deterministic generation. ``None`` requests entropy.
 
     :param dtype: Floating-point dtype required by the model input.
+
+    :param input_name: Runtime input name stored in each generated feed.
 
     :return: List of input dictionaries
     """
@@ -49,7 +52,7 @@ def generate_inputs_from_bounds(
     for _ in range(num_samples):
         sample = rng.uniform(low=lower_bounds, high=upper_bounds, size=input_shape).astype(dtype)
 
-        inputs.append({"input": sample})
+        inputs.append({input_name: sample})
 
     return inputs
 
@@ -156,23 +159,23 @@ def _generate_test_inputs(
         ]
         if len(runtime_inputs) != 1:
             raise ValueError("input_bounds validation requires exactly one runtime input")
+        runtime_input = runtime_inputs[0]
         input_shape = tuple(
-            dimension.dim_value for dimension in runtime_inputs[0].type.tensor_type.shape.dim
+            dimension.dim_value for dimension in runtime_input.type.tensor_type.shape.dim
         )
         if not input_shape or any(dimension <= 0 for dimension in input_shape):
             raise ValueError("input_bounds validation requires a fully static positive input shape")
-        try:
-            input_dtype = np.dtype(
-                onnx.helper.tensor_dtype_to_np_dtype(runtime_inputs[0].type.tensor_type.elem_type)
-            )
-        except (KeyError, TypeError, ValueError, RuntimeError) as error:
-            raise ValueError("input_bounds validation requires a supported input dtype") from error
+        input_dtype = utils.get_validation_numpy_dtype(
+            runtime_input.type.tensor_type.elem_type,
+            runtime_input.name,
+        )
         return generate_inputs_from_bounds(
             input_bounds,
             input_shape,
             num_samples,
             seed,
             input_dtype,
+            runtime_input.name,
         )
 
     return utils.generate_random_inputs(model, num_samples, seed)
