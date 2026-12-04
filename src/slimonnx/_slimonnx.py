@@ -31,16 +31,6 @@ from slimonnx.optimize_onnx._optimize import _optimize_with_config
 
 _logger = logging.getLogger(__name__)
 
-# Exceptions tolerated by shape inference fallback. shapeonnx is optional
-# at runtime and may raise any of these on partial coverage / bad graphs.
-_SHAPE_INFER_FALLBACK_ERRORS = (
-    ImportError,
-    ValueError,
-    AttributeError,
-    KeyError,
-    RuntimeError,
-)
-
 
 def _enable_verbose() -> None:
     """Configure package-level logger for console output."""
@@ -79,8 +69,16 @@ def _safe_infer_shapes(
     :return: Shape map keyed by tensor name, or ``None`` on failure.
     """
     try:
-        from shapeonnx import infer_onnx_shape
+        from shapeonnx import ShapeInferenceError, infer_onnx_shape
+    except ImportError as error:
+        warnings.warn(
+            f"Shape inference is unavailable ({type(error).__name__}): {error}",
+            UserWarning,
+            stacklevel=3,
+        )
+        return None
 
+    try:
         return infer_onnx_shape(
             input_nodes,
             output_nodes,
@@ -88,7 +86,7 @@ def _safe_infer_shapes(
             initializers,
             has_batch_dim=has_batch_dim,
         )
-    except _SHAPE_INFER_FALLBACK_ERRORS as error:
+    except (ShapeInferenceError, NotImplementedError, ImportError) as error:
         # Include graph size in the warning so downstream callers (which
         # collapse the failure to ``None``) can correlate symptoms in
         # subsequent passes with the model that triggered them.

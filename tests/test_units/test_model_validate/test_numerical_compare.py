@@ -5,6 +5,7 @@ __docformat__ = "restructuredtext"
 import sys
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import numpy as np
 import pytest
@@ -39,6 +40,47 @@ def test_compare_model_outputs_rejects_zero_sample_validation(kwargs):
     """A zero-sample comparison cannot report successful validation."""
     with pytest.raises(ValueError, match=r"at least one sample|must be positive"):
         compare_model_outputs("unused-original.onnx", "unused-optimized.onnx", **kwargs)
+
+
+def test_comparison_report_records_sampling_and_tolerance_provenance():
+    """A successful report remains reproducible without caller-side context."""
+    session = mock.Mock()
+    input_metadata = mock.Mock()
+    input_metadata.name = "input"
+    output_metadata = mock.Mock()
+    output_metadata.name = "output"
+    session.get_inputs.return_value = [input_metadata]
+    session.get_outputs.return_value = [output_metadata]
+    sample = {"input": np.array([1.0], dtype=np.float32)}
+    output = {"output": np.array([2.0], dtype=np.float32)}
+
+    with (
+        mock.patch(
+            "slimonnx.model_validate._numerical_compare.ort.InferenceSession",
+            return_value=session,
+        ),
+        mock.patch(
+            "slimonnx.model_validate._numerical_compare.run_onnx_inference",
+            return_value=output,
+        ),
+    ):
+        report = compare_model_outputs(
+            "original.onnx",
+            "optimized.onnx",
+            test_inputs=[sample],
+            num_samples=7,
+            seed=41,
+            rtol=1e-4,
+            atol=1e-7,
+        )
+
+    assert report["sampling"] == {
+        "source": "provided",
+        "seed": None,
+        "requested_samples": 7,
+        "actual_samples": 1,
+    }
+    assert report["tolerances"] == {"rtol": 1e-4, "atol": 1e-7}
 
 
 class TestGenerateInputsFromBounds:

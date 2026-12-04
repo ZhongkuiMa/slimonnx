@@ -103,7 +103,7 @@ class TestPatternDetection:
         initializers = [
             create_initializer("B", B),
             create_initializer("C", C),
-            create_initializer("shape", shape),
+            create_initializer("shape", shape, dtype="int64"),
             create_initializer("bn_scale", bn_scale),
             create_initializer("bn_bias", bn_bias),
             create_initializer("bn_mean", bn_mean),

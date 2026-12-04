@@ -135,6 +135,44 @@ class TestOptimizationFlags:
         assert [value.SerializeToString() for value in model.graph.output] == original_outputs
         assert [value.SerializeToString() for value in optimized.graph.output] == original_outputs
 
+    def test_model_envelope_and_live_graph_metadata_are_preserved(self):
+        """Optimization rewrites graph contents without rebuilding ModelProto."""
+        x = create_tensor_value_info("X", "float32", [2])
+        y = create_tensor_value_info("Y", "float32", [2])
+        hidden = create_tensor_value_info("hidden", "float32", [2])
+        stale = create_tensor_value_info("stale", "float32", [2])
+        model = create_minimal_onnx_model(
+            [
+                helper.make_node("Identity", ["X"], ["hidden"]),
+                helper.make_node("Relu", ["hidden"], ["Y"]),
+            ],
+            [x],
+            [y],
+        )
+        model.ir_version = 8
+        model.producer_name = "caller"
+        model.producer_version = "private"
+        model.domain = "example.test"
+        model.model_version = 73
+        model.doc_string = "model documentation"
+        metadata = model.metadata_props.add()
+        metadata.key = "owner"
+        metadata.value = "test"
+        model.graph.doc_string = "graph documentation"
+        model.graph.value_info.extend([hidden, stale])
+
+        optimized = optimize_onnx(model, remove_dropout=False)
+
+        assert optimized.ir_version == 8
+        assert optimized.producer_name == "caller"
+        assert optimized.producer_version == "private"
+        assert optimized.domain == "example.test"
+        assert optimized.model_version == 73
+        assert optimized.doc_string == "model documentation"
+        assert [(item.key, item.value) for item in optimized.metadata_props] == [("owner", "test")]
+        assert optimized.graph.doc_string == "graph documentation"
+        assert [value.name for value in optimized.graph.value_info] == ["hidden"]
+
     def test_remove_dropout_flag(self):
         """Test remove_dropout flag effect."""
         X = create_tensor_value_info("X", "float32", [2, 3])

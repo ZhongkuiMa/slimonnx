@@ -123,7 +123,7 @@ class TestConstantFolding:
         )
 
         shape = np.array([1, 4], dtype=np.int64)
-        initializers.append(create_initializer("shape", shape))
+        initializers.append(create_initializer("shape", shape, dtype="int64"))
 
         model = create_minimal_onnx_model([reshape_node], inputs, outputs, initializers)
 
@@ -157,14 +157,14 @@ class TestConstantFolding:
     def test_constant_reshape(self):
         """Test constant folding for Reshape operation."""
         inputs: list[Any] = []
-        outputs = [create_tensor_value_info("Y", "float32", [2, 6])]
+        outputs = [create_tensor_value_info("Y", "float32", [2, 3])]
 
         # Constant data
         data = np.ones((2, 3), dtype=np.float32)
-        shape = np.array([2, 6], dtype=np.int64)
+        shape = np.array([2, 3], dtype=np.int64)
         initializers = [
             create_initializer("data", data),
-            create_initializer("shape", shape),
+            create_initializer("shape", shape, dtype="int64"),
         ]
 
         # Reshape constant

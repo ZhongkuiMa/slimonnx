@@ -9,6 +9,7 @@ from unittest import mock
 import onnx
 import pytest
 from onnx import TensorProto, helper
+from shapeonnx import ShapeInferenceError
 
 from slimonnx._configs import AnalysisConfig, OptimizationConfig, ValidationConfig
 
@@ -34,9 +35,9 @@ class TestSlimONNXShapeInferenceFallback:
     @pytest.mark.parametrize(
         ("method_name", "exception_side_effect"),
         [
-            ("analyze", ValueError("Shape inference failed")),
+            ("analyze", ShapeInferenceError("Shape inference failed")),
             ("validate", ImportError("shapeonnx not available")),
-            ("detect_patterns", RuntimeError("Shape inference error")),
+            ("detect_patterns", NotImplementedError("Shape inference error")),
         ],
     )
     def test_handles_shape_inference_errors(
@@ -49,6 +50,17 @@ class TestSlimONNXShapeInferenceFallback:
         ):
             result = getattr(slim_onnx, method_name)(temp_onnx_file)
             assert isinstance(result, dict)
+
+    def test_unexpected_runtime_error_is_not_silenced(self, slim_onnx, temp_onnx_file):
+        """Internal defects must remain distinguishable from capability fallback."""
+        with (
+            mock.patch(
+                "shapeonnx.infer_onnx_shape",
+                side_effect=RuntimeError("internal defect"),
+            ),
+            pytest.raises(RuntimeError, match="internal defect"),
+        ):
+            slim_onnx.analyze(temp_onnx_file)
 
 
 class TestSlimONNXConfigDefaults:

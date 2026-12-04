@@ -304,6 +304,18 @@ def compare_model_outputs(
         raise ValueError("num_samples must be positive")
     if test_inputs is not None and not test_inputs:
         raise ValueError("test_inputs must contain at least one sample")
+    if test_inputs is not None:
+        sampling_source = "provided"
+        report_seed = None
+    elif test_data_path is not None:
+        sampling_source = "file"
+        report_seed = None
+    elif input_bounds is not None:
+        sampling_source = "bounds"
+        report_seed = seed
+    else:
+        sampling_source = "model"
+        report_seed = seed
     if test_inputs is None:
         if test_data_path is not None:
             test_inputs = _load_test_inputs_from_file(test_data_path, num_samples)
@@ -347,4 +359,11 @@ def compare_model_outputs(
         "failed": failed,
         "max_diff": max_diff,
         "mismatches": mismatches,
+        "sampling": {
+            "source": sampling_source,
+            "seed": report_seed,
+            "requested_samples": num_samples,
+            "actual_samples": len(test_inputs),
+        },
+        "tolerances": {"rtol": rtol, "atol": atol},
     }

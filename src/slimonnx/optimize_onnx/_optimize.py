@@ -508,14 +508,25 @@ def _optimize_with_config(
         | {output.name for output in public_output_nodes},
     )
 
-    new_model = onnx.helper.make_model(
-        onnx.helper.make_graph(
-            nodes,
-            graph_name,
-            public_input_nodes,
-            public_output_nodes,
-            list(initializers.values()),
-        ),
-        opset_imports=model.opset_import,
-    )
+    new_model = ModelProto()
+    new_model.CopyFrom(model)
+    new_model.graph.name = graph_name
+    new_model.graph.ClearField("node")
+    new_model.graph.node.extend(nodes)
+    new_model.graph.ClearField("input")
+    new_model.graph.input.extend(public_input_nodes)
+    new_model.graph.ClearField("output")
+    new_model.graph.output.extend(public_output_nodes)
+    new_model.graph.ClearField("initializer")
+    new_model.graph.initializer.extend(initializers.values())
+
+    live_values = {
+        *(value.name for value in public_input_nodes),
+        *(value.name for value in public_output_nodes),
+        *initializers,
+        *(output for node in nodes for output in node.output if output),
+    }
+    live_value_info = [value for value in new_model.graph.value_info if value.name in live_values]
+    new_model.graph.ClearField("value_info")
+    new_model.graph.value_info.extend(live_value_info)
     return new_model
