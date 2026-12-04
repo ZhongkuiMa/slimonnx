@@ -15,6 +15,7 @@ from slimonnx.optimize_onnx._utils import (
     _get_batchnorm_params,
     _get_gemm_params,
     _is_only_next_node,
+    _privatize_node_initializer_inputs,
     compute_batchnorm_fusion_params,
 )
 
@@ -42,6 +43,12 @@ def _fuse_gemm_reshape_bn(
             new_nodes.pop()
 
             bn_node, reshape_node, gemm_node = node, pre_node, pre_pre_node
+            _privatize_node_initializer_inputs(
+                gemm_node, nodes, initializers, graph_output_names or set()
+            )
+            _privatize_node_initializer_inputs(
+                bn_node, nodes, initializers, graph_output_names or set()
+            )
             alpha, beta, trans_a, trans_b, weight, bias = _get_gemm_params(
                 gemm_node, initializers, remove_initializers=True
             )
@@ -138,6 +145,12 @@ def _fuse_bn_reshape_gemm(
             new_nodes.pop()
             new_nodes.pop()
             bn_node, reshape_node, gemm_node = pre_pre_node, pre_node, node
+            _privatize_node_initializer_inputs(
+                gemm_node, nodes, initializers, graph_output_names or set()
+            )
+            _privatize_node_initializer_inputs(
+                bn_node, nodes, initializers, graph_output_names or set()
+            )
             alpha, beta, trans_a, trans_b, weight, bias = _get_gemm_params(
                 gemm_node, initializers, remove_initializers=True
             )
@@ -227,6 +240,12 @@ def _fuse_bn_gemm(
             new_nodes.pop()
 
             gemm_node, bn_node = node, pre_node
+            _privatize_node_initializer_inputs(
+                gemm_node, nodes, initializers, graph_output_names or set()
+            )
+            _privatize_node_initializer_inputs(
+                bn_node, nodes, initializers, graph_output_names or set()
+            )
             alpha, beta, trans_a, trans_b, weight, bias = _get_gemm_params(
                 gemm_node, initializers, remove_initializers=True
             )

@@ -36,6 +36,7 @@ def _is_safe_pattern(
     initializers: dict[str, TensorProto],
     data_shapes: dict[str, list[int]],
     consumer_counts: Counter[str],
+    graph_output_names: set[str],
 ) -> bool:
     """Return whether a candidate has the exact proven rank-2 semantics."""
     if _get_perm(transpose_in) != (1, 0) or _get_perm(transpose_out) != (1, 0):
@@ -54,6 +55,8 @@ def _is_safe_pattern(
     )
     if not all(_has_static_rank_two(data_shapes.get(name)) for name in tensor_names):
         return False
+    if transpose_in.output[0] in graph_output_names or matmul.output[0] in graph_output_names:
+        return False
     return bool(
         consumer_counts[transpose_in.output[0]] == 1 and consumer_counts[matmul.output[0]] == 1
     )
@@ -63,6 +66,7 @@ def _fuse_transpose_matmul_transpose(
     nodes: list[NodeProto],
     initializers: dict[str, TensorProto],
     data_shapes: dict[str, list[int]],
+    graph_output_names: set[str],
 ) -> tuple[list[NodeProto], dict[str, TensorProto]]:
     """Replace ``T(W @ T(x))`` with ``x @ T(W)`` for safe rank-2 graphs.
 
@@ -75,6 +79,8 @@ def _fuse_transpose_matmul_transpose(
     :param initializers: Initializer map, mutated with transposed weights.
 
     :param data_shapes: Static tensor shapes inferred for the current graph.
+
+    :param graph_output_names: Observable values that may not be removed.
 
     :return: Rewritten nodes and initializer map.
     """
@@ -105,6 +111,7 @@ def _fuse_transpose_matmul_transpose(
             initializers,
             data_shapes,
             consumer_counts,
+            graph_output_names,
         ):
             continue
 

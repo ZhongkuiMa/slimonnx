@@ -124,6 +124,46 @@ class TestGemmBNFusion:
         optimized_out = np.asarray(optimized_sess.run(None, {"X": test_input})[0])
         np.testing.assert_allclose(original_out, optimized_out, rtol=1e-4, atol=1e-5)
 
+    def test_bn_gemm_fusion_preserves_shared_weight_consumer(self):
+        """Fusing one branch cannot rewrite a sibling Gemm's shared weight."""
+        x = create_tensor_value_info("X", "float32", [1, 3])
+        weight = np.arange(6, dtype=np.float32).reshape(3, 2)
+        initializers = [
+            create_initializer("scale", np.array([2.0, 3.0, 4.0], dtype=np.float32)),
+            create_initializer("bn_bias", np.zeros(3, dtype=np.float32)),
+            create_initializer("mean", np.zeros(3, dtype=np.float32)),
+            create_initializer("var", np.ones(3, dtype=np.float32)),
+            create_initializer("W", weight),
+            create_initializer("bias", np.zeros(2, dtype=np.float32)),
+        ]
+        nodes = [
+            helper.make_node(
+                "BatchNormalization",
+                ["X", "scale", "bn_bias", "mean", "var"],
+                ["normalized"],
+            ),
+            helper.make_node("Gemm", ["normalized", "W", "bias"], ["fused"]),
+            helper.make_node("Gemm", ["X", "W", "bias"], ["sibling"]),
+        ]
+        outputs = [
+            create_tensor_value_info("fused", "float32", [1, 2]),
+            create_tensor_value_info("sibling", "float32", [1, 2]),
+        ]
+        model = create_minimal_onnx_model(nodes, [x], outputs, initializers)
+        original = model.SerializeToString()
+
+        optimized = optimize_onnx(model, fuse_bn_gemm=True, has_batch_dim=False)
+
+        feed = {"X": np.array([[1.0, 2.0, 3.0]], dtype=np.float32)}
+        expected = ort.InferenceSession(original, providers=["CPUExecutionProvider"]).run(
+            None, feed
+        )
+        actual = ort.InferenceSession(
+            optimized.SerializeToString(), providers=["CPUExecutionProvider"]
+        ).run(None, feed)
+        for actual_value, expected_value in zip(actual, expected, strict=True):
+            np.testing.assert_allclose(actual_value, expected_value, rtol=1e-4, atol=1e-5)
+
     def test_gemm_with_alpha_beta(self):
         """Gemm with alpha=2.0 and beta=0.5 attributes."""
         X = create_tensor_value_info("X", "float32", [1, 3])

@@ -39,6 +39,7 @@ from slimonnx.optimize_onnx._relu_relationship import _collapse_complementary_re
 from slimonnx.optimize_onnx._reshape import _resolve_reshape_negative_one
 from slimonnx.optimize_onnx._softmax import _canonicalize_legacy_softmax
 from slimonnx.optimize_onnx._transpose_matmul import _fuse_transpose_matmul_transpose
+from slimonnx.optimize_onnx._utils import _prune_unreferenced_initializers
 
 
 def _infer_shapes(
@@ -108,7 +109,12 @@ def _run_shape_based_passes(
     if data_shapes is None:
         data_shapes = _infer_shapes(nodes, initializers, input_nodes, output_nodes, has_batch_dim)
     nodes = _canonicalize_legacy_softmax(nodes, initializers, data_shapes, output_nodes)
-    nodes = _resolve_reshape_negative_one(nodes, initializers, data_shapes)
+    nodes = _resolve_reshape_negative_one(
+        nodes,
+        initializers,
+        data_shapes,
+        graph_output_names,
+    )
     data_shapes = None  # _resolve_reshape may have changed shapes
 
     if config.fuse_transpose_matmul_transpose:
@@ -120,6 +126,7 @@ def _run_shape_based_passes(
             nodes,
             initializers,
             data_shapes,
+            graph_output_names,
         )
         data_shapes = None
 
@@ -403,6 +410,7 @@ def _optimize_with_config(
 
     nodes = list(model.graph.node)
     nodes = _constant_to_initializer(nodes, initializers)
+    protected_initializer_names = {value.name for value in model.graph.output}
     nodes = _canonicalize_self_mul(nodes, initializers)
     if config.canonicalize_quantization:
         nodes, initializers = _canonicalize_quantization(
@@ -438,10 +446,15 @@ def _optimize_with_config(
     nodes = _run_conv_passes(nodes, initializers, output_nodes, config)
 
     if reorder_by_strict_topological_order:
-        nodes, initializers = _simplify_names(input_nodes, output_nodes, nodes, initializers)
         nodes = _reorder_by_strict_topological_order(nodes)
     if config.simplify_node_name:
         nodes, initializers = _simplify_names(input_nodes, output_nodes, nodes, initializers)
+
+    _prune_unreferenced_initializers(
+        nodes,
+        initializers,
+        protected_initializer_names | {output.name for output in output_nodes},
+    )
 
     new_model = onnx.helper.make_model(
         onnx.helper.make_graph(

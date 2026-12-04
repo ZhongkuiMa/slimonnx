@@ -189,6 +189,7 @@ def clear_onnx_docstring(model: ModelProto) -> ModelProto:
 | 7.8 | A fusion that reuses an intermediate output name for a different value must invalidate that value's requested provenance. Only surviving equivalent tensor values may cross the serialized value-map boundary. | ☐ |
 | 7.9 | A fusion must preserve every declared graph output. An intermediate tensor that is also a graph output is an observable value, not a disposable single-consumer edge. | ☐ |
 | 7.10 | A fusion must absorb every semantic operator attribute before clearing attributes or replacing nodes, including affine scale factors and transpose flags. | ☐ |
+| 7.11 | A pass may mutate an initializer only after ownership is private to that consumer. Shared or graph-output initializers require copy-on-write, and only a terminal reference scan may prune the originals. | ☐ |
 
 ---
 

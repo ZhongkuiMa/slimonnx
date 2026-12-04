@@ -7,6 +7,8 @@ import numpy as np
 import onnx
 from onnx import NodeProto, TensorProto
 
+from slimonnx.optimize_onnx._utils import _privatize_node_initializer_inputs
+
 
 def _reshape_target_is_source_independent(
     node: NodeProto,
@@ -91,6 +93,7 @@ def _resolve_reshape_negative_one(
     nodes: list[NodeProto],
     initializers: dict[str, TensorProto],
     data_shapes: dict[str, int | list[int]],
+    graph_output_names: set[str] | None = None,
 ) -> list[NodeProto]:
     """Replace -1 in Reshape shape tensors with concrete values.
 
@@ -104,6 +107,8 @@ def _resolve_reshape_negative_one(
 
     :param data_shapes: Inferred shapes from shape inference.
 
+    :param graph_output_names: Observable initializer values that require copy-on-write.
+
     :return: Original nodes (unchanged, only initializers are modified)
     """
     for node in nodes:
@@ -113,6 +118,13 @@ def _resolve_reshape_negative_one(
         if len(node.input) < 2:
             continue
 
+        _privatize_node_initializer_inputs(
+            node,
+            nodes,
+            initializers,
+            graph_output_names or set(),
+            {1},
+        )
         shape_input_name = node.input[1]
 
         # Check if shape is an initializer

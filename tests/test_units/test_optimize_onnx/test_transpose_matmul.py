@@ -19,6 +19,7 @@ def _make_pattern_model(
     *,
     dynamic_weight: bool = False,
     fanout: bool = False,
+    expose_input_transpose: bool = False,
     input_perm: tuple[int, int] = (1, 0),
 ) -> onnx.ModelProto:
     """Build a valid rank-2 constant-left matrix multiplication pattern."""
@@ -51,6 +52,8 @@ def _make_pattern_model(
     )
     nodes = [transpose_in, matmul, transpose_out]
     outputs = [create_tensor_value_info("Y", "float32", [2, 4])]
+    if expose_input_transpose:
+        outputs.append(create_tensor_value_info("X_T", "float32", [3, 2]))
     if fanout:
         nodes.insert(
             1,
@@ -150,3 +153,26 @@ def test_does_not_fuse_wrong_permutation():
         "MatMul",
         "Transpose",
     ]
+
+
+def test_does_not_remove_observable_input_transpose():
+    """An intermediate graph output prevents destructive pattern fusion."""
+    original = _make_pattern_model(expose_input_transpose=True)
+    optimized = optimize_onnx(
+        copy.deepcopy(original),
+        fuse_transpose_matmul_transpose=True,
+        has_batch_dim=False,
+    )
+
+    onnx.checker.check_model(optimized)
+    assert [output.name for output in optimized.graph.output] == ["Y", "X_T"]
+    assert [node.op_type for node in optimized.graph.node] == [
+        "Transpose",
+        "MatMul",
+        "Transpose",
+    ]
+    test_input = np.arange(6, dtype=np.float32).reshape(2, 3)
+    expected = _run(original, {"X": test_input})
+    actual = _run(optimized, {"X": test_input})
+    for actual_value, expected_value in zip(actual, expected, strict=True):
+        np.testing.assert_allclose(actual_value, expected_value, rtol=1e-6, atol=1e-6)

@@ -7,8 +7,9 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from onnx import helper
+from onnx import helper, numpy_helper
 
+from slimonnx.optimize_onnx import optimize_onnx
 from slimonnx.optimize_onnx._reshape import _resolve_reshape_negative_one
 
 # Add parent directory to sys.path for conftest imports
@@ -171,3 +172,25 @@ class TestResolveReshapeNegativeOne:
         result_nodes = _resolve_reshape_negative_one(nodes, initializers, data_shapes)  # type: ignore[arg-type]  # dict invariance
         assert isinstance(result_nodes, list)
         assert len(result_nodes) == 2
+
+    def test_shared_shape_initializer_is_copy_on_write(self):
+        """Two Reshapes may resolve a shared ``[-1]`` to different values."""
+        x1 = create_tensor_value_info("X1", "float32", [2, 3])
+        x2 = create_tensor_value_info("X2", "float32", [2, 5])
+        y1 = create_tensor_value_info("Y1", "float32", [6])
+        y2 = create_tensor_value_info("Y2", "float32", [10])
+        shared = numpy_helper.from_array(np.array([-1], dtype=np.int64), "shape")
+        nodes = [
+            helper.make_node("Reshape", ["X1", "shape"], ["Y1"]),
+            helper.make_node("Reshape", ["X2", "shape"], ["Y2"]),
+        ]
+        model = create_minimal_onnx_model(nodes, [x1, x2], [y1, y2], [shared])
+
+        optimized = optimize_onnx(model, has_batch_dim=False)
+
+        reshape_nodes = [node for node in optimized.graph.node if node.op_type == "Reshape"]
+        shape_names = [node.input[1] for node in reshape_nodes]
+        initializers = {item.name: item for item in optimized.graph.initializer}
+        assert len(set(shape_names)) == 2
+        np.testing.assert_array_equal(numpy_helper.to_array(initializers[shape_names[0]]), [6])
+        np.testing.assert_array_equal(numpy_helper.to_array(initializers[shape_names[1]]), [10])

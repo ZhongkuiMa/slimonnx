@@ -8,6 +8,7 @@ single-underscore prefix and intentionally absent from ``__all__``.
 __docformat__ = "restructuredtext"
 __all__ = ["compute_batchnorm_fusion_params"]
 
+from collections import Counter
 from typing import Any
 
 import numpy as np
@@ -32,6 +33,48 @@ def _make_unique_name(base: str, used_names: set[str]) -> str:
         suffix += 1
     used_names.add(candidate)
     return candidate
+
+
+def _privatize_node_initializer_inputs(
+    node: NodeProto,
+    nodes: list[NodeProto],
+    initializers: dict[str, TensorProto],
+    protected_names: set[str],
+    input_indexes: set[int] | None = None,
+) -> None:
+    """Give one mutating node private copies of shared or observable initializers."""
+    reference_counts = Counter(name for node in nodes for name in node.input if name)
+    used_names = (
+        {name for node in nodes for name in (*node.input, *node.output) if name}
+        | set(initializers)
+        | protected_names
+    )
+
+    for index, input_name in enumerate(node.input):
+        if input_indexes is not None and index not in input_indexes:
+            continue
+        if input_name not in initializers:
+            continue
+        if reference_counts[input_name] == 1 and input_name not in protected_names:
+            continue
+        private_name = _make_unique_name(f"{input_name}_private", used_names)
+        private_initializer = TensorProto()
+        private_initializer.CopyFrom(initializers[input_name])
+        private_initializer.name = private_name
+        initializers[private_name] = private_initializer
+        node.input[index] = private_name
+
+
+def _prune_unreferenced_initializers(
+    nodes: list[NodeProto],
+    initializers: dict[str, TensorProto],
+    protected_names: set[str],
+) -> None:
+    """Remove initializer values that are neither consumed nor publicly observable."""
+    live_names = {name for node in nodes for name in node.input if name} | protected_names
+    for name in tuple(initializers):
+        if name not in live_names:
+            del initializers[name]
 
 
 def _is_only_next_node(
