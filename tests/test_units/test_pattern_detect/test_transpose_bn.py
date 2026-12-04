@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 from onnx import helper
 
-from slimonnx.pattern_detect.transpose_bn import detect_transpose_bn_transpose
+from slimonnx.pattern_detect._transpose_bn import detect_transpose_bn_transpose
 
 # Add parent directory to sys.path for conftest imports
 sys.path.insert(0, str(Path(__file__).parent.parent))

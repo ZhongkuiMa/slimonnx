@@ -12,9 +12,9 @@ __all__ = [
     "print_node_graph",
 ]
 
-from slimonnx.structure_analysis import analyzer as _analyzer_module
-from slimonnx.structure_analysis import reporter as _reporter_module
-from slimonnx.structure_analysis import topology as _topology_module
+from slimonnx.structure_analysis import _analyzer as _analyzer_module
+from slimonnx.structure_analysis import _reporter as _reporter_module
+from slimonnx.structure_analysis import _topology as _topology_module
 
 analyze_inputs_outputs = _analyzer_module.analyze_inputs_outputs
 analyze_structure = _analyzer_module.analyze_structure

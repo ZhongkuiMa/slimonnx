@@ -9,10 +9,10 @@ import numpy as np
 import pytest
 from onnx import helper
 
-from slimonnx.pattern_detect.reshape_chains import (
+from slimonnx.pattern_detect._reshape_chains import (
     detect_consecutive_reshape,
 )
-from slimonnx.pattern_detect.reshape_negative_one import (
+from slimonnx.pattern_detect._reshape_negative_one import (
     detect_reshape_with_negative_one,
 )
 

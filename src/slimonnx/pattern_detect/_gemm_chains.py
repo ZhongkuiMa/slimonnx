@@ -5,8 +5,8 @@ __all__ = ["detect_gemm_gemm"]
 
 from onnx import NodeProto, TensorProto
 
-from slimonnx.constants import DEFAULT_GEMM_ATTRS
-from slimonnx.pattern_detect.utils import (
+from slimonnx._constants import DEFAULT_GEMM_ATTRS
+from slimonnx.pattern_detect._utils import (
     has_constant_weight,
     is_consecutive_nodes,
 )

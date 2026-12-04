@@ -8,10 +8,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 from onnx import TensorProto, helper, numpy_helper
+from shapeonnx import convert_constant_to_initializer
 
-from slimonnx.utils import (
+from slimonnx._utils import (
     compare_outputs,
-    convert_constant_to_initializer,
     generate_random_inputs,
     load_test_data_from_file,
 )

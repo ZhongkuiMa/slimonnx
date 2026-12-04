@@ -10,8 +10,8 @@ from importlib.metadata import version as _pkg_version
 import onnx
 from onnx import ModelProto, version_converter
 
-from slimonnx import utils
-from slimonnx.constants import OPSET_RUNTIME, OPSET_SHAPEONNX
+from slimonnx import _utils as utils
+from slimonnx._constants import OPSET_RUNTIME, OPSET_SHAPEONNX
 
 # Recommended opset range based on shapeonnx compatibility testing
 RECOMMENDED_OPSET = 20
@@ -23,9 +23,9 @@ MAX_TESTED_OPSET = OPSET_SHAPEONNX
 # pyproject version automatically. Falls back to a static tag for source-tree
 # imports without an installed distribution.
 try:
-    SLIMONNX_VERSION = _pkg_version("slimonnx")
+    _SLIMONNX_VERSION = _pkg_version("slimonnx")
 except PackageNotFoundError:  # pragma: no cover - source-tree fallback
-    SLIMONNX_VERSION = "0.0.0+unknown"
+    _SLIMONNX_VERSION = "0.0.0+unknown"
 
 
 def convert_model_version(
@@ -128,7 +128,7 @@ def load_and_preprocess(
 
     # Mark as SlimONNX processed
     if mark_slimonnx:
-        model.producer_name = f"SlimONNX-{SLIMONNX_VERSION}"
-        model.doc_string = f"Processed by SlimONNX v{SLIMONNX_VERSION}"
+        model.producer_name = f"SlimONNX-{_SLIMONNX_VERSION}"
+        model.doc_string = f"Processed by SlimONNX v{_SLIMONNX_VERSION}"
 
     return model

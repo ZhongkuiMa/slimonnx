@@ -12,6 +12,8 @@ from typing import Any, cast
 import onnx
 from onnx import NodeProto, TensorProto
 
+from slimonnx import _utils as utils
+
 # Module-level imports preserve mock.patch hot-swap of symbols in their owning
 # subpackages: tests that ``mock.patch("slimonnx.model_validate.X")`` rely on
 # the call site re-resolving ``X`` against ``slimonnx.model_validate`` rather
@@ -21,10 +23,9 @@ from slimonnx import (
     pattern_detect,
     preprocess,
     structure_analysis,
-    utils,
 )
-from slimonnx.configs import AnalysisConfig, OptimizationConfig, ValidationConfig
-from slimonnx.constants import OPSET_RUNTIME
+from slimonnx._configs import AnalysisConfig, OptimizationConfig, ValidationConfig
+from slimonnx._constants import OPSET_RUNTIME
 from slimonnx.optimize_onnx._optimize import _optimize_with_config
 
 _logger = logging.getLogger(__name__)
@@ -77,7 +78,7 @@ def _safe_infer_shapes(
     :return: Shape map keyed by tensor name, or ``None`` on failure.
     """
     try:
-        from shapeonnx.infer_shape import infer_onnx_shape
+        from shapeonnx import infer_onnx_shape
 
         return infer_onnx_shape(
             input_nodes,

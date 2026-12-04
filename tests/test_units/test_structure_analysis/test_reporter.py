@@ -7,7 +7,7 @@ from typing import Any
 
 from onnx import TensorProto, helper
 
-from slimonnx.structure_analysis.reporter import (
+from slimonnx.structure_analysis._reporter import (
     generate_json_report,
     generate_text_report,
     print_node_graph,

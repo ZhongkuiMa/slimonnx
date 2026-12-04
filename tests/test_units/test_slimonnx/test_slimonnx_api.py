@@ -7,8 +7,21 @@ from pathlib import Path
 
 import onnx
 
-from slimonnx.configs import OptimizationConfig
-from slimonnx.slimonnx import SlimONNX
+import slimonnx
+from slimonnx import OptimizationConfig, SlimONNX
+
+
+def test_public_api_is_exact() -> None:
+    """Keep the supported root facade explicit and deterministic."""
+    assert slimonnx.__all__ == [
+        "AnalysisConfig",
+        "OptimizationConfig",
+        "SlimONNX",
+        "ValidationConfig",
+        "__version__",
+        "all_optimizations",
+        "get_preset",
+    ]
 
 
 class TestSlimONNXPreprocess:

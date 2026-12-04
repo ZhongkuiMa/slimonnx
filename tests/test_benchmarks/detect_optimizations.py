@@ -13,7 +13,7 @@ from benchmark_utils import find_onnx_files_from_instances
 from utils import has_batch_dim
 
 from slimonnx import OptimizationConfig
-from slimonnx.slimonnx import SlimONNX
+from slimonnx._slimonnx import SlimONNX
 
 
 def detect_benchmark_optimizations(benchmark_dir: str, max_models: int = 5) -> dict:

@@ -9,7 +9,7 @@ __all__ = [
 
 from onnx import NodeProto, TensorProto
 
-from slimonnx.utils import has_single_consumer
+from slimonnx._utils import has_single_consumer
 
 
 def is_consecutive_nodes(
@@ -23,7 +23,7 @@ def is_consecutive_nodes(
     1. first_node output connects to second_node input
     2. No other nodes consume first_node's output (no branching)
 
-    The exclusivity check delegates to ``slimonnx.utils.has_single_consumer``.
+    The exclusivity check delegates to ``slimonnx._utils.has_single_consumer``.
 
     :param first_node: First node in potential pattern.
 

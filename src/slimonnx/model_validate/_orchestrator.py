@@ -4,17 +4,17 @@ __docformat__ = "restructuredtext"
 __all__ = ["validate_model"]
 
 from onnx import ModelProto
+from shapeonnx import get_initializers
 
-from slimonnx.model_validate.graph_validator import (
+from slimonnx.model_validate._graph_validator import (
     check_broken_connections,
     check_dead_nodes,
     check_orphan_initializers,
     check_shape_consistency,
     check_type_consistency,
 )
-from slimonnx.model_validate.onnx_checker import run_onnx_checker
-from slimonnx.model_validate.runtime_validator import validate_with_onnxruntime
-from slimonnx.utils import get_initializers
+from slimonnx.model_validate._onnx_checker import run_onnx_checker
+from slimonnx.model_validate._runtime_validator import validate_with_onnxruntime
 
 
 def validate_model(

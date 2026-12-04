@@ -2,30 +2,20 @@
 
 __docformat__ = "restructuredtext"
 __all__ = [
-    "EXTRACT_ATTRS_MAP",
     "clear_onnx_docstring",
     "compare_outputs",
-    "convert_constant_to_initializer",
     "extract_nodes",
     "generate_random_inputs",
-    "get_initializers",
-    "get_input_nodes",
     "get_next_nodes_mapping",
-    "get_output_nodes",
     "has_single_consumer",
     "load_test_data_from_file",
-    "reformat_io_shape",
 ]
 
 from pathlib import Path
 
 import numpy as np
 from onnx import ModelProto, NodeProto, TensorProto, ValueInfoProto
-from shapeonnx.onnx_attrs import EXTRACT_ATTRS_MAP
-from shapeonnx.utils import (
-    _reformat_io_shape as reformat_io_shape,
-)
-from shapeonnx.utils import (
+from shapeonnx import (
     convert_constant_to_initializer,
     get_initializers,
     get_input_nodes,

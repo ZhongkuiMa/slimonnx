@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 from onnx import helper
 
-from slimonnx.pattern_detect.gemm_bn import (
+from slimonnx.pattern_detect._gemm_bn import (
     detect_bn_gemm,
     detect_bn_reshape_gemm,
     detect_gemm_reshape_bn,

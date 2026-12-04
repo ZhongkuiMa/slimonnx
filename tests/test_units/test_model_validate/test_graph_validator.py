@@ -1,4 +1,4 @@
-"""Unit tests for slimonnx.model_validate.graph_validator."""
+"""Unit tests for slimonnx.model_validate._graph_validator."""
 
 __docformat__ = "restructuredtext"
 
@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 from onnx import helper
 
-from slimonnx.model_validate.graph_validator import (
+from slimonnx.model_validate._graph_validator import (
     check_broken_connections,
     check_dead_nodes,
     check_orphan_initializers,

@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from onnx import helper, numpy_helper
 
-from slimonnx.pattern_detect.redundant_ops import (
+from slimonnx.pattern_detect._redundant_ops import (
     detect_add_zero,
     detect_div_one,
     detect_identity_reshape,

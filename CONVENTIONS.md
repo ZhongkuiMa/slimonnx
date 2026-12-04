@@ -135,7 +135,7 @@ def clear_onnx_docstring(model: ModelProto) -> ModelProto:
 | 4.2 | **Functions/methods**: snake_case — `optimize_onnx`, `detect_all_patterns`, `clear_onnx_docstring` | ☐ |
 | 4.3 | **Private functions**: `_` prefix — `_apply_conv_fusions`, `_fuse_conv_bn_or_bn_conv` | ☐ |
 | 4.4 | **Private modules**: `_` prefix — `_optimize.py`, `_bn_conv.py`, `_gemm.py`. Exception: `__init__.py` | ☐ |
-| 4.5 | **Constants**: UPPER_CASE — `DEFAULT_GEMM_ALPHA`, `DEFAULT_GEMM_BETA`, `PATTERNS` | ☐ |
+| 4.5 | **Constants**: UPPER_CASE, with `_` for private registries — `DEFAULT_GEMM_ALPHA`, `DEFAULT_GEMM_BETA`, `_PATTERNS` | ☐ |
 | 4.6 | **Boolean parameters**: verb phrases — `fuse_conv_bn`, `remove_dropout`, `has_batch_dim` (no `if_` prefix) | ☐ |
 | 4.7 | **ONNX protobuf names**: `NodeProto`, `TensorProto`, `ModelProto`, `ValueInfoProto` — match ONNX API exactly | ☐ |
 | 4.8 | **Detection function prefix**: `detect_` for pattern detectors — `detect_conv_bn`, `detect_dropout`, `detect_matmul_add` | ☐ |
@@ -148,13 +148,13 @@ def clear_onnx_docstring(model: ModelProto) -> ModelProto:
 |---|------|-----------|
 | 5.1 | **100-char line length** (enforced by ruff) | ☐ |
 | 5.2 | **Double quotes** for strings and docstrings | ☐ |
-| 5.3 | **Absolute imports only** — `from slimonnx.utils import get_initializers` | ☐ |
+| 5.3 | **Absolute imports only** — `from slimonnx._utils import get_initializers` | ☐ |
 | 5.4 | `__docformat__ = "restructuredtext"` after module docstring, before imports | ☐ |
 | 5.5 | `__all__` in every source module, alphabetically sorted, listing all public names. Not required in test files. | ☐ |
 | 5.6 | **Import order**: stdlib → third-party (`onnx`, `numpy`) → first-party (`slimonnx.*`). Groups separated by blank lines. | ☐ |
 | 5.7 | `import numpy as np`; `from onnx import NodeProto, TensorProto` (for type annotations) | ☐ |
 | 5.8 | `logger = logging.getLogger(__name__)` at module level in entry-point modules | ☐ |
-| 5.9 | **McCabe complexity ≤ 10** (enforced by ruff C90) | ☐ |
+| 5.9 | **McCabe complexity ≤ 20** (enforced by ruff C90) | ☐ |
 | 5.10 | **Only import what you use** — clean up unused imports (enforced by ruff F401) | ☐ |
 | 5.11 | **No string annotations** when type is already imported — write `-> ModelProto` not `-> "ModelProto"` | ☐ |
 | 5.12 | **No imports inside function bodies** (E402). Exception: lazy imports inside `SlimONNX` methods to avoid circular imports between subpackages. | ☐ |
@@ -168,7 +168,7 @@ def clear_onnx_docstring(model: ModelProto) -> ModelProto:
 | 6.1 | **Node list signature**: optimization functions accept `nodes: list[NodeProto]` and return `list[NodeProto]` | ☐ |
 | 6.2 | **Initializer dict**: `initializers: dict[str, TensorProto]` passed alongside nodes for weight access | ☐ |
 | 6.3 | **In-place modification**: functions modify `nodes` and `initializers` in place where safe; document mutation in docstring | ☐ |
-| 6.4 | **Shape inference**: use `from shapeonnx.infer_shape import infer_onnx_shape` for shape queries during optimization | ☐ |
+| 6.4 | **Shape inference**: use `from shapeonnx._infer_shape import infer_onnx_shape` for shape queries during optimization | ☐ |
 | 6.5 | **Node matching**: iterate `nodes` by index, match patterns by op_type (`node.op_type == "Conv"`) and connectivity | ☐ |
 | 6.6 | **New node creation**: use `onnx.NodeProto()` with `CopyFrom` + `ClearField` pattern for constructing fused nodes from existing node attributes | ☐ |
 | 6.7 | **Pattern detection return**: detectors return `list[dict]` where each dict describes one matched pattern instance | ☐ |
@@ -194,7 +194,7 @@ def clear_onnx_docstring(model: ModelProto) -> ModelProto:
 
 | # | Rule | Pass/Fail |
 |---|------|-----------|
-| 8.1 | `PATTERNS` dict at module level in `registry.py` maps pattern name → `{"description", "category", "severity"}` | ☐ |
+| 8.1 | `_PATTERNS` in `_registry.py` privately maps pattern name → `{"description", "category", "severity"}` | ☐ |
 | 8.2 | Pattern categories: `"fusion"`, `"redundant"`, `"inference"`, `"constant_folding"`, `"shape_optimization"` | ☐ |
 | 8.3 | Severity levels: `"optimization"`, `"info"`, `"redundant"` | ☐ |
 | 8.4 | `_build_detector_registry()` constructs the mapping from pattern names to detector functions | ☐ |
@@ -234,7 +234,7 @@ def clear_onnx_docstring(model: ModelProto) -> ModelProto:
 | 11.1 | **`__init__.py` facade pattern**: import from private `_*.py` modules, re-export via `__all__` | ☐ |
 | 11.2 | **Subpackage dependency flow**: `preprocess → optimize_onnx → model_validate`. pattern_detect and structure_analysis are independent. | ☐ |
 | 11.3 | **Root modules** (`constants.py`, `utils.py`, `configs.py`, `presets.py`) must NOT import from subpackages | ☐ |
-| 11.4 | **Subpackages import from root modules** — `from slimonnx.utils import get_initializers` | ☐ |
+| 11.4 | **Subpackages import from root modules** — `from slimonnx._utils import get_initializers` | ☐ |
 | 11.5 | **shapeonnx is an optional dependency**: import guarded or at module level (always available in dev installs) | ☐ |
 | 11.6 | Constants shared across subpackages go in root `constants.py`; subpackage-internal constants go in the subpackage's `_constants.py` or inline in the relevant module if used in only one file | ☐ |
 | 11.7 | `has_constant_weight(initializers, weight_index=1)` assumes weight is always the second input (input[0]=data, input[1]=weight) per ONNX convention | ☐ |

@@ -8,19 +8,21 @@ from pathlib import Path
 import numpy as np
 import pytest
 from onnx import helper
-
-from slimonnx.utils import (
-    EXTRACT_ATTRS_MAP,
-    clear_onnx_docstring,
-    compare_outputs,
+from shapeonnx import (
     convert_constant_to_initializer,
-    extract_nodes,
-    generate_random_inputs,
     get_initializers,
     get_input_nodes,
-    get_next_nodes_mapping,
     get_output_nodes,
-    reformat_io_shape,
+)
+from shapeonnx._onnx_attrs import _EXTRACT_ATTRS_MAP
+from shapeonnx._utils import _reformat_io_shape as reformat_io_shape
+
+from slimonnx._utils import (
+    clear_onnx_docstring,
+    compare_outputs,
+    extract_nodes,
+    generate_random_inputs,
+    get_next_nodes_mapping,
 )
 
 # Add parent directory to sys.path for conftest imports
@@ -272,20 +274,20 @@ class TestGenerateRandomInputs:
 
 
 class TestExtractAttrMap:
-    """Test EXTRACT_ATTRS_MAP functionality."""
+    """Test _EXTRACT_ATTRS_MAP functionality."""
 
     def test_has_entries(self):
-        """Test EXTRACT_ATTRS_MAP has expected op-name entries."""
-        assert "Conv" in EXTRACT_ATTRS_MAP
-        assert "Gemm" in EXTRACT_ATTRS_MAP
-        assert "MaxPool" in EXTRACT_ATTRS_MAP
-        assert "Reshape" in EXTRACT_ATTRS_MAP
-        assert "Transpose" in EXTRACT_ATTRS_MAP
-        assert "BatchNormalization" in EXTRACT_ATTRS_MAP
+        """Test _EXTRACT_ATTRS_MAP has expected op-name entries."""
+        assert "Conv" in _EXTRACT_ATTRS_MAP
+        assert "Gemm" in _EXTRACT_ATTRS_MAP
+        assert "MaxPool" in _EXTRACT_ATTRS_MAP
+        assert "Reshape" in _EXTRACT_ATTRS_MAP
+        assert "Transpose" in _EXTRACT_ATTRS_MAP
+        assert "BatchNormalization" in _EXTRACT_ATTRS_MAP
 
     def test_undefined_extractor_returns_none(self):
         """Test unknown op type is absent from map."""
-        result = EXTRACT_ATTRS_MAP.get("UndefinedOp")
+        result = _EXTRACT_ATTRS_MAP.get("UndefinedOp")
         assert result is None
 
 

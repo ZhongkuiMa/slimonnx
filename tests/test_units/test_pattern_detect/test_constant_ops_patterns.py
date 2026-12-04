@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from onnx import TensorProto, helper, numpy_helper
 
-from slimonnx.pattern_detect.constant_ops import detect_constant_foldable
+from slimonnx.pattern_detect._constant_ops import detect_constant_foldable
 
 
 class TestDetectConstantFoldable:

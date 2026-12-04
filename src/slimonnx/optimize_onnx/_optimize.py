@@ -7,9 +7,10 @@ from typing import Any
 
 import onnx
 from onnx import ModelProto, NodeProto, TensorProto, ValueInfoProto
-from shapeonnx.infer_shape import infer_onnx_shape
+from shapeonnx import get_initializers, get_input_nodes, get_output_nodes, infer_onnx_shape
 
-from slimonnx.configs import OptimizationConfig
+from slimonnx._configs import OptimizationConfig
+from slimonnx._utils import clear_onnx_docstring
 from slimonnx.optimize_onnx._arith import _canonicalize_self_mul
 from slimonnx.optimize_onnx._bn_conv import (
     _fuse_conv_bn_or_bn_conv,
@@ -38,12 +39,6 @@ from slimonnx.optimize_onnx._relu_relationship import _collapse_complementary_re
 from slimonnx.optimize_onnx._reshape import _resolve_reshape_negative_one
 from slimonnx.optimize_onnx._softmax import _canonicalize_legacy_softmax
 from slimonnx.optimize_onnx._transpose_matmul import _fuse_transpose_matmul_transpose
-from slimonnx.utils import (
-    clear_onnx_docstring,
-    get_initializers,
-    get_input_nodes,
-    get_output_nodes,
-)
 
 
 def _infer_shapes(

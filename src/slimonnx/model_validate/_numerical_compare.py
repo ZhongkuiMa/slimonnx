@@ -13,7 +13,7 @@ import numpy as np
 import onnx
 import onnxruntime as ort
 
-from slimonnx import utils
+from slimonnx import _utils as utils
 
 
 def generate_inputs_from_bounds(

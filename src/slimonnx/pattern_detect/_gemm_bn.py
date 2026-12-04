@@ -9,7 +9,7 @@ __all__ = [
 
 from onnx import NodeProto, TensorProto
 
-from slimonnx.pattern_detect.utils import (
+from slimonnx.pattern_detect._utils import (
     has_constant_weight,
     is_consecutive_nodes,
     validate_bn_inputs,

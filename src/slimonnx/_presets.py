@@ -5,7 +5,7 @@ __all__ = ["PRESET_NAMES", "all_optimizations", "get_preset"]
 
 from functools import lru_cache
 
-from slimonnx.configs import OptimizationConfig
+from slimonnx._configs import OptimizationConfig
 
 #: Alias map for vnncomp2024 benchmark name changes and shorthand names.
 _ALIASES: dict[str, str] = {

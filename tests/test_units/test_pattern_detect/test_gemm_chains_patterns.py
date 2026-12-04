@@ -9,11 +9,11 @@ import numpy as np
 import pytest
 from onnx import helper
 
-from slimonnx.pattern_detect.gemm_chains import (
+from slimonnx.pattern_detect._gemm_chains import (
     _get_gemm_attributes,
     detect_gemm_gemm,
 )
-from slimonnx.pattern_detect.utils import is_consecutive_nodes as _is_consecutive_nodes
+from slimonnx.pattern_detect._utils import is_consecutive_nodes as _is_consecutive_nodes
 
 # Add parent directory to sys.path for conftest imports
 sys.path.insert(0, str(Path(__file__).parent.parent))

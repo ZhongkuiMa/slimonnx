@@ -7,7 +7,7 @@ from collections import Counter
 
 from onnx import ModelProto, NodeProto
 
-from slimonnx import utils
+from slimonnx import _utils as utils
 
 
 def count_op_types(nodes: list[NodeProto]) -> dict[str, int]:

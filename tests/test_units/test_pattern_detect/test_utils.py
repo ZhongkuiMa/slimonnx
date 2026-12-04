@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from onnx import helper, numpy_helper
 
-from slimonnx.pattern_detect.utils import (
+from slimonnx.pattern_detect._utils import (
     has_constant_weight,
     is_consecutive_nodes,
     validate_bn_inputs,

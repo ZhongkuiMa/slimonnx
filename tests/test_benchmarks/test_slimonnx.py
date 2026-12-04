@@ -24,7 +24,7 @@ from benchmark_utils import (
 from utils import load_onnx_model, load_test_inputs
 
 from slimonnx import get_preset
-from slimonnx.slimonnx import SlimONNX
+from slimonnx._slimonnx import SlimONNX
 
 # Known failing models due to SlimONNX optimizer bugs
 KNOWN_FAILURES: dict[str, str] = {}

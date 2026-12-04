@@ -10,11 +10,11 @@ import onnx
 import pytest
 from onnx import TensorProto, helper
 
-from slimonnx.preprocess.version_converter import (
+from slimonnx.preprocess._version_converter import (
+    _SLIMONNX_VERSION,
     MAX_TESTED_OPSET,
     MIN_TESTED_OPSET,
     RECOMMENDED_OPSET,
-    SLIMONNX_VERSION,
     convert_model_version,
     load_and_preprocess,
 )
@@ -57,8 +57,8 @@ class TestVersionConstants:
 
     def test_slimonnx_version_defined(self):
         """Test that SlimONNX version is defined."""
-        assert isinstance(SLIMONNX_VERSION, str)
-        assert len(SLIMONNX_VERSION) > 0
+        assert isinstance(_SLIMONNX_VERSION, str)
+        assert len(_SLIMONNX_VERSION) > 0
 
 
 class TestConvertModelVersion:
@@ -252,8 +252,8 @@ class TestLoadAndPreprocess:
         result = load_and_preprocess(model_path, mark_slimonnx=mark_slimonnx, infer_shapes=False)
 
         if should_be_present:
-            assert f"SlimONNX-{SLIMONNX_VERSION}" in result.producer_name
-            assert f"Processed by SlimONNX v{SLIMONNX_VERSION}" in result.doc_string
+            assert f"SlimONNX-{_SLIMONNX_VERSION}" in result.producer_name
+            assert f"Processed by SlimONNX v{_SLIMONNX_VERSION}" in result.doc_string
         else:
             assert "SlimONNX" not in result.producer_name
 

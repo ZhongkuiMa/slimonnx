@@ -9,7 +9,7 @@ from typing import Any
 import numpy as np
 from onnx import helper
 
-from slimonnx.pattern_detect.redundant_ops import (
+from slimonnx.pattern_detect._redundant_ops import (
     detect_add_zero,
     detect_div_one,
     detect_identity_reshape,

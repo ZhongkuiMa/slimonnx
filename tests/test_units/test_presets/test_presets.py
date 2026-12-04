@@ -4,8 +4,8 @@ __docformat__ = "restructuredtext"
 
 import pytest
 
-from slimonnx.configs import OptimizationConfig
-from slimonnx.presets import PRESET_NAMES, all_optimizations, get_preset
+from slimonnx._configs import OptimizationConfig
+from slimonnx._presets import PRESET_NAMES, all_optimizations, get_preset
 
 
 class TestPresetNames:

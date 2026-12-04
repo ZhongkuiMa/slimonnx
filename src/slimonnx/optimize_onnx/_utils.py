@@ -14,8 +14,8 @@ import numpy as np
 import onnx
 from onnx import NodeProto, TensorProto
 
+from slimonnx._utils import has_single_consumer
 from slimonnx.optimize_onnx._onnx_attrs import get_onnx_attrs
-from slimonnx.utils import has_single_consumer
 
 
 def _make_unique_name(base: str, used_names: set[str]) -> str:
@@ -45,7 +45,7 @@ def _is_only_next_node(
     only when no other node depends on its output -- otherwise the fusion
     silently drops a forward edge from the computation graph.
 
-    Delegates to the canonical ``slimonnx.utils.has_single_consumer``.
+    Delegates to the canonical ``slimonnx._utils.has_single_consumer``.
 
     :param pre_node: Candidate upstream node.
 

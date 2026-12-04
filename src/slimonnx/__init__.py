@@ -6,11 +6,6 @@
 __docformat__ = "restructuredtext"
 
 __all__ = [
-    "MAX_TESTED_OPSET",
-    "OPSET_RUNTIME",
-    "OPSET_SHAPEONNX",
-    "RECOMMENDED_OPSET",
-    "SLIMONNX_VERSION",
     "AnalysisConfig",
     "OptimizationConfig",
     "SlimONNX",
@@ -23,11 +18,10 @@ __all__ = [
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _pkg_version
 
-from slimonnx.configs import AnalysisConfig, OptimizationConfig, ValidationConfig
-from slimonnx.constants import OPSET_RUNTIME, OPSET_SHAPEONNX
-from slimonnx.preprocess import MAX_TESTED_OPSET, RECOMMENDED_OPSET, SLIMONNX_VERSION
-from slimonnx.presets import all_optimizations, get_preset
-from slimonnx.slimonnx import SlimONNX
+from slimonnx._configs import AnalysisConfig, OptimizationConfig, ValidationConfig
+from slimonnx._presets import all_optimizations, get_preset
+from slimonnx._slimonnx import SlimONNX
+from slimonnx.preprocess._version_converter import _SLIMONNX_VERSION
 
 # Single source of truth: package metadata from pyproject.toml. Fall back to
 # the producer-tag version embedded by version_converter when the package is
@@ -36,4 +30,4 @@ from slimonnx.slimonnx import SlimONNX
 try:
     __version__ = _pkg_version("slimonnx")
 except PackageNotFoundError:  # pragma: no cover - source-tree fallback
-    __version__ = SLIMONNX_VERSION
+    __version__ = _SLIMONNX_VERSION

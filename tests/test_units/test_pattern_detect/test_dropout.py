@@ -8,7 +8,7 @@ from typing import Any
 
 from onnx import helper
 
-from slimonnx.pattern_detect.dropout import detect_dropout
+from slimonnx.pattern_detect._dropout import detect_dropout
 
 # Add parent directory to sys.path for conftest imports
 sys.path.insert(0, str(Path(__file__).parent.parent))

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from onnx import helper
 
-from slimonnx.pattern_detect.registry import PATTERNS, detect_all_patterns
+from slimonnx.pattern_detect._registry import _PATTERNS, detect_all_patterns
 
 # Add parent directory to sys.path for conftest imports
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -21,20 +21,20 @@ class TestPatternRegistry:
     """Test pattern detection registry."""
 
     def test_patterns_metadata_exists(self):
-        """Test that PATTERNS dict contains all expected pattern metadata."""
+        """Test that _PATTERNS dict contains all expected pattern metadata."""
         # Check critical patterns exist
         critical_patterns = [
             "matmul_add",
         ]
 
         for pattern_name in critical_patterns:
-            assert pattern_name in PATTERNS or any(pattern_name in key for key in PATTERNS), (
-                f"Pattern '{pattern_name}' or variant not found in PATTERNS"
+            assert pattern_name in _PATTERNS or any(pattern_name in key for key in _PATTERNS), (
+                f"Pattern '{pattern_name}' or variant not found in _PATTERNS"
             )
 
     def test_patterns_have_metadata(self):
         """Test that each pattern has description and category."""
-        for pattern_name, metadata in PATTERNS.items():
+        for pattern_name, metadata in _PATTERNS.items():
             assert "description" in metadata, f"Pattern {pattern_name} missing description"
             assert "category" in metadata, f"Pattern {pattern_name} missing category"
             assert "severity" in metadata, f"Pattern {pattern_name} missing severity"
@@ -49,7 +49,7 @@ class TestPatternRegistry:
             "shape_optimization",
         }
 
-        for pattern_name, metadata in PATTERNS.items():
+        for pattern_name, metadata in _PATTERNS.items():
             assert metadata["category"] in valid_categories, (
                 f"Invalid category for {pattern_name}: {metadata['category']}"
             )
@@ -58,7 +58,7 @@ class TestPatternRegistry:
         """Test that patterns have valid severity levels."""
         valid_severities = {"optimization", "redundant", "info", "warning"}
 
-        for pattern_name, metadata in PATTERNS.items():
+        for pattern_name, metadata in _PATTERNS.items():
             assert metadata["severity"] in valid_severities, (
                 f"Invalid severity for {pattern_name}: {metadata['severity']}"
             )
@@ -130,12 +130,12 @@ class TestPatternRegistry:
         assert isinstance(results, dict)
 
     def test_patterns_count(self):
-        """Test that PATTERNS dict is not empty."""
-        assert len(PATTERNS) > 0, "PATTERNS dict should contain pattern definitions"
+        """Test that _PATTERNS dict is not empty."""
+        assert len(_PATTERNS) > 0, "_PATTERNS dict should contain pattern definitions"
 
     def test_pattern_names_valid(self):
         """Test that pattern names are valid identifiers."""
-        for pattern_name in PATTERNS:
+        for pattern_name in _PATTERNS:
             # Pattern names should be lowercase with underscores
             assert pattern_name.islower() or "_" in pattern_name
             assert pattern_name.replace("_", "").replace(" ", "").isalnum()

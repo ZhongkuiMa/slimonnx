@@ -19,7 +19,7 @@ def load_onnx_model(onnx_path: str) -> onnx.ModelProto:
     """
     import onnx
 
-    from slimonnx.preprocess.version_converter import convert_model_version
+    from slimonnx.preprocess._version_converter import convert_model_version
 
     model = onnx.load(onnx_path)
     model = convert_model_version(model, target_opset=21, warn_on_diff=False)
@@ -72,12 +72,13 @@ def infer_shape(
     :raises ValueError: If inferred shapes don't match expected shapes.
 
     """
-    from shapeonnx import extract_io_shapes, infer_onnx_shape
-    from shapeonnx.utils import (
+    from shapeonnx import (
         convert_constant_to_initializer,
+        extract_io_shapes,
         get_initializers,
         get_input_nodes,
         get_output_nodes,
+        infer_onnx_shape,
     )
 
     initializers = get_initializers(model)

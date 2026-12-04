@@ -17,7 +17,7 @@ from _helpers import (
     create_tensor_value_info,
 )
 
-from slimonnx.model_validate.numerical_compare import (
+from slimonnx.model_validate._numerical_compare import (
     _compare_outputs,
     _generate_test_inputs,
     _load_test_inputs_from_file,

@@ -1,7 +1,7 @@
 """Constants and type mappings internal to optimize_onnx.
 
 Constants shared with other slimonnx subpackages live in
-``slimonnx.constants``.
+``slimonnx._constants``.
 """
 
 __docformat__ = "restructuredtext"

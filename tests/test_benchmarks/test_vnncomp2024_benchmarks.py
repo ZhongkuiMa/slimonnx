@@ -8,8 +8,8 @@ __docformat__ = "restructuredtext"
 
 import pytest
 
-from slimonnx.configs import OptimizationConfig
-from slimonnx.presets import PRESET_NAMES, get_preset
+from slimonnx._configs import OptimizationConfig
+from slimonnx._presets import PRESET_NAMES, get_preset
 
 # All 22 vnncomp2024 benchmarks
 VNNCOMP2024_BENCHMARKS = [

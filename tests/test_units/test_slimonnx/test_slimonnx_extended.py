@@ -10,7 +10,7 @@ import onnx
 import pytest
 from onnx import TensorProto, helper
 
-from slimonnx.configs import AnalysisConfig, OptimizationConfig, ValidationConfig
+from slimonnx._configs import AnalysisConfig, OptimizationConfig, ValidationConfig
 
 
 def temp_model_files():
@@ -44,7 +44,7 @@ class TestSlimONNXShapeInferenceFallback:
     ):
         """Test API methods handle shape inference failures gracefully."""
         with mock.patch(
-            "shapeonnx.infer_shape.infer_onnx_shape",
+            "shapeonnx.infer_onnx_shape",
             side_effect=exception_side_effect,
         ):
             result = getattr(slim_onnx, method_name)(temp_onnx_file)

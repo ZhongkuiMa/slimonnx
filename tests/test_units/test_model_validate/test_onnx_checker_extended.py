@@ -8,7 +8,7 @@ from unittest import mock
 
 from onnx import helper
 
-from slimonnx.model_validate.onnx_checker import run_onnx_checker
+from slimonnx.model_validate._onnx_checker import run_onnx_checker
 
 # Add parent directory to sys.path for conftest imports
 sys.path.insert(0, str(Path(__file__).parent.parent))

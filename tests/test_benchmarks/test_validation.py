@@ -20,7 +20,7 @@ from benchmark_utils import (
 from utils import has_batch_dim
 
 from slimonnx import OptimizationConfig
-from slimonnx.slimonnx import SlimONNX
+from slimonnx._slimonnx import SlimONNX
 
 
 def run_preprocess_test(onnx_path: str, target_opset: int | None = None) -> dict:

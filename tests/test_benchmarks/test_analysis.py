@@ -19,18 +19,18 @@ from benchmark_utils import (
     find_onnx_files_from_instances,
     get_benchmark_name,
 )
-from shapeonnx import infer_onnx_shape
-from shapeonnx.utils import (
+from shapeonnx import (
     convert_constant_to_initializer,
     get_initializers,
     get_input_nodes,
     get_output_nodes,
+    infer_onnx_shape,
 )
 from utils import has_batch_dim
 
 from slimonnx import OptimizationConfig
-from slimonnx.slimonnx import SlimONNX
-from slimonnx.structure_analysis.topology import build_topology
+from slimonnx._slimonnx import SlimONNX
+from slimonnx.structure_analysis._topology import build_topology
 
 
 def run_pattern_detection_test(onnx_path: str) -> dict:

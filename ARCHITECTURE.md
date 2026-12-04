@@ -13,12 +13,12 @@ ONNX model optimizer using flag-driven optimization passes, pattern detection, a
 
 ```
 src/slimonnx/
-├── slimonnx.py            SlimONNX class entry point (modify when: changing pipeline orchestration)
-├── configs.py             Frozen dataclasses: OptimizationConfig, ValidationConfig, AnalysisConfig
-├── presets.py             Pre-tuned OptimizationConfig for VNN-COMP benchmarks
-├── utils.py               Shared ONNX graph helpers (NOT domain logic)
+├── _slimonnx.py           SlimONNX implementation (modify when: changing pipeline orchestration)
+├── _configs.py            Frozen dataclasses: OptimizationConfig, ValidationConfig, AnalysisConfig
+├── _presets.py            Pre-tuned OptimizationConfig policies
+├── _utils.py              Shared ONNX graph helpers (NOT domain logic)
 ├── preprocess/            Opset version conversion + load pipeline (modify when: supporting new opsets)
-│   └── version_converter.py   Convert between ONNX opset versions + load_and_preprocess()
+│   └── _version_converter.py  Convert between ONNX opset versions + load_and_preprocess()
 ├── optimize_onnx/         Optimization passes (modify when: adding/changing fusions)
 │   ├── _optimize.py       Pipeline orchestrator — dispatches to passes based on config flags
 │   ├── _conv.py           Conv-BN fusion variants
@@ -42,39 +42,39 @@ src/slimonnx/
 │   ├── _onnx_attrs.py     Attribute extraction helpers
 │   └── _utils.py          Internal graph manipulation helpers
 ├── pattern_detect/        Pattern detection (modify when: detecting new fusible patterns)
-│   ├── registry.py        Pattern registry + detect_all_patterns dispatcher
-│   ├── conv_bn.py         Detect Conv-BN / BN-Conv patterns
-│   ├── depthwise_conv.py  Detect depthwise conv patterns
-│   ├── gemm_bn.py         Detect Gemm-BN variants
-│   ├── gemm_chains.py     Detect consecutive Gemm
-│   ├── matmul_add.py      Detect MatMul+Add
-│   ├── redundant_ops.py   Detect identity operations
-│   ├── reshape_chains.py  Detect consecutive reshapes
-│   ├── reshape_negative_one.py  Detect problematic reshape dims
-│   ├── constant_ops.py    Detect constant-foldable subgraphs
-│   ├── dropout.py         Detect dropout nodes
-│   ├── transpose_bn.py    Detect Transpose-BN-Transpose
-│   └── utils.py           Detection helpers
+│   ├── _registry.py       Private pattern registry + public detect_all_patterns implementation
+│   ├── _conv_bn.py        Detect Conv-BN / BN-Conv patterns
+│   ├── _depthwise_conv.py Detect depthwise conv patterns
+│   ├── _gemm_bn.py        Detect Gemm-BN variants
+│   ├── _gemm_chains.py    Detect consecutive Gemm
+│   ├── _matmul_add.py     Detect MatMul+Add
+│   ├── _redundant_ops.py  Detect identity operations
+│   ├── _reshape_chains.py Detect consecutive reshapes
+│   ├── _reshape_negative_one.py Detect problematic reshape dims
+│   ├── _constant_ops.py   Detect constant-foldable subgraphs
+│   ├── _dropout.py        Detect dropout nodes
+│   ├── _transpose_bn.py   Detect Transpose-BN-Transpose
+│   └── _utils.py          Detection helpers
 ├── model_validate/        Validation (modify when: adding validation checks)
-│   ├── onnx_checker.py    ONNX spec compliance
-│   ├── graph_validator.py Graph structural checks
-│   ├── runtime_validator.py  OnnxRuntime inference checks
-│   └── numerical_compare.py  Before/after output comparison
+│   ├── _onnx_checker.py   ONNX spec compliance
+│   ├── _graph_validator.py Graph structural checks
+│   ├── _runtime_validator.py OnnxRuntime inference checks
+│   └── _numerical_compare.py Before/after output comparison
 └── structure_analysis/    Analysis and reporting
-    ├── analyzer.py        Model structure analysis
-    ├── topology.py        Topology extraction
-    └── reporter.py        JSON report generation
+    ├── _analyzer.py       Model structure analysis
+    ├── _topology.py       Topology extraction
+    └── _reporter.py       JSON report generation
 ```
 
 ## Modification Map
 
 | Intent | Primary Modify | Follow-ups | Avoid | Constraints | Failure Signal |
 |--------|---------------|------------|-------|-------------|----------------|
-| Add optimization pass | `optimize_onnx/_new.py` | `configs.py` (add flag), `_optimize.py` (wire flag), `pattern_detect/` (detection), tests | `slimonnx.py` (orchestration only) | Flag defaults to `False` (enforced) | `pytest tests/test_units/` fails |
-| Add VNN-COMP preset | `presets.py` | `tests/test_benchmarks/` | `configs.py` (presets compose existing flags) | Alphabetical in `PRESET_NAMES` (observed) | Preset test fails |
-| Add pattern detector | `pattern_detect/new.py` | `pattern_detect/registry.py`, `pattern_detect/__init__.py` | `optimize_onnx/` (detection is separate from execution) | Must register in `PATTERNS` (enforced) | `detect_all_patterns` misses pattern |
-| Add validation check | `model_validate/` | `slimonnx.py` (wire into pipeline) | `optimize_onnx/` (validation is post-optimization) | - | `pytest tests/test_units/test_validation/` |
-| Support new opset | `preprocess/version_converter.py` | n/a (no separate cleanup module) | `optimize_onnx/` (opset-agnostic passes) | Opset 21 internal (enforced) | Shape inference fails |
+| Add optimization pass | `optimize_onnx/_new.py` | `_configs.py` (add flag), `_optimize.py` (wire flag), `pattern_detect/` (detection), tests | `_slimonnx.py` (orchestration only) | Flag defaults to `False` (enforced) | `pytest tests/test_units/` fails |
+| Add preset | `_presets.py` | `tests/test_benchmarks/` | `_configs.py` (presets compose existing flags) | Alphabetical in `PRESET_NAMES` (observed) | Preset test fails |
+| Add pattern detector | `pattern_detect/_new.py` | `pattern_detect/_registry.py`, `pattern_detect/__init__.py` | `optimize_onnx/` (detection is separate from execution) | Register privately; export only callable detectors | `detect_all_patterns` misses pattern |
+| Add validation check | `model_validate/` | `_slimonnx.py` (wire into pipeline) | `optimize_onnx/` (validation is post-optimization) | - | `pytest tests/test_units/test_validation/` |
+| Support new opset | `preprocess/_version_converter.py` | n/a (no separate cleanup module) | `optimize_onnx/` (opset-agnostic passes) | Internal target is enforced | Shape inference fails |
 
 ## Dependency Rules
 
@@ -83,7 +83,7 @@ src/slimonnx/
 | No relative imports | `ruff TID` (enforced) | `ruff check` error |
 | `optimize_onnx/` must not import from `pattern_detect/` | (observed) | Circular concern mixing |
 | `pattern_detect/` must not import from `optimize_onnx/` | (observed) | Circular concern mixing |
-| `model_validate/` runs after optimization only | (enforced in `slimonnx.py`) | Validates wrong model |
+| `model_validate/` runs after optimization only | (enforced in `_slimonnx.py`) | Validates wrong model |
 | Internal opset is always 21 | (enforced in pipeline) | shapeonnx shape inference fails |
 
 ## Common Mistakes
@@ -96,7 +96,7 @@ src/slimonnx/
 
 ## Conventions
 
-- Private modules in `optimize_onnx/` use `_` prefix; public API is `optimize_onnx.optimize_onnx()`
+- Every implementation module uses an `_` prefix; public access is through the root or one of the five named capability facades.
 - Pattern detectors return lists of matched node groups (not modified graphs)
 - All configs are frozen dataclasses (`@dataclass(frozen=True)`)
 - `__docformat__ = "restructuredtext"` and `__all__` in every module

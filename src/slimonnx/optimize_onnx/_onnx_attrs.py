@@ -9,12 +9,12 @@ from typing import Any
 import onnx
 from onnx import NodeProto, TensorProto
 
-from slimonnx.constants import DEFAULT_GEMM_ATTRS
+from slimonnx._constants import DEFAULT_GEMM_ATTRS
 from slimonnx.optimize_onnx._constants import AUTO_PAD_NOTSET
 
 # Per-attribute-type value extractors, keyed by AttributeProto.AttributeType.
 # Recovered into slimonnx when shapeonnx removed its public EXTRACT_ATTR_MAP
-# (ShapeONNX v2026.5.4 onnx_attrs cleanup kept only the op-type EXTRACT_ATTRS_MAP);
+# (ShapeONNX v2026.5.4 onnx_attrs cleanup kept only the op-type _EXTRACT_ATTRS_MAP);
 # slimonnx owns its own copy rather than depend on a removed shapeonnx internal.
 EXTRACT_ATTR_MAP: dict[int, Any] = {
     0: lambda x: None,  # UNDEFINED

@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 from onnx import helper
 
-from slimonnx.pattern_detect.gemm_bn import detect_bn_gemm
+from slimonnx.pattern_detect._gemm_bn import detect_bn_gemm
 
 # Add parent directory to sys.path for conftest imports
 sys.path.insert(0, str(Path(__file__).parent.parent))

@@ -10,8 +10,8 @@ import onnx
 import onnxruntime as ort
 
 from slimonnx import OptimizationConfig
+from slimonnx._slimonnx import SlimONNX
 from slimonnx.preprocess import convert_model_version
-from slimonnx.slimonnx import SlimONNX
 
 # Test tolerance constants
 NUMERICAL_RTOL = 1e-5

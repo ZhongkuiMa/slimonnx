@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from onnx import TensorProto, helper
 
-from slimonnx.structure_analysis.topology import build_topology, export_topology_json
+from slimonnx.structure_analysis._topology import build_topology, export_topology_json
 
 
 def create_simple_model():

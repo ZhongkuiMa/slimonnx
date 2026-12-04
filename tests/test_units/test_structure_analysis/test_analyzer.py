@@ -9,7 +9,7 @@ from _helpers import (
 )
 from onnx import helper
 
-from slimonnx.structure_analysis.analyzer import (
+from slimonnx.structure_analysis._analyzer import (
     analyze_inputs_outputs,
     analyze_structure,
     count_op_types,

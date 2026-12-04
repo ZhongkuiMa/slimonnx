@@ -9,13 +9,13 @@ import numpy as np
 import pytest
 from onnx import helper
 
-from slimonnx.pattern_detect.conv_bn import (
+from slimonnx.pattern_detect._conv_bn import (
     detect_bn_conv,
     detect_bn_conv_transpose,
     detect_conv_bn,
     detect_conv_transpose_bn,
 )
-from slimonnx.pattern_detect.utils import is_consecutive_nodes as _is_consecutive_nodes
+from slimonnx.pattern_detect._utils import is_consecutive_nodes as _is_consecutive_nodes
 
 # Add parent directory to sys.path for conftest imports
 sys.path.insert(0, str(Path(__file__).parent.parent))

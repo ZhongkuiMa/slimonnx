@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 from onnx import TensorProto, helper
 
-from slimonnx.configs import OptimizationConfig
-from slimonnx.slimonnx import SlimONNX
+from slimonnx._configs import OptimizationConfig
+from slimonnx._slimonnx import SlimONNX
 
 
 def create_simple_model():

@@ -9,7 +9,7 @@ from unittest import mock
 import numpy as np
 from onnx import TensorProto, helper
 
-from slimonnx.model_validate.runtime_validator import validate_with_onnxruntime
+from slimonnx.model_validate._runtime_validator import validate_with_onnxruntime
 
 
 def create_simple_model():
