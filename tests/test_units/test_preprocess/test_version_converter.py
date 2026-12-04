@@ -109,17 +109,14 @@ class TestConvertModelVersion:
 
             # Should have warning about outside range
             assert len(w) > 0
-            # Check for either the range warning or conversion failed warning
+            # The range warning is independent from conversion success.
             warning_messages = [str(x.message).lower() for x in w]
-            assert any(
-                "outside tested range" in msg or "version conversion failed" in msg
-                for msg in warning_messages
-            )
+            assert any("outside tested range" in msg for msg in warning_messages)
 
     def test_convert_no_warn_when_disabled(self):
         """Test no warning when warn_on_diff=False."""
         model = create_simple_model()
-        out_of_range_opset = 100
+        out_of_range_opset = 15
 
         with warnings.catch_warnings(record=True) as w:
             warnings.simplefilter("always")
@@ -162,22 +159,53 @@ class TestConvertModelVersion:
         result = convert_model_version(model)
         assert isinstance(result, onnx.ModelProto)
 
-    def test_convert_error_keeps_original_model(self):
-        """Test that ONNX's exact ConvertError follows the documented fallback."""
+    def test_convert_error_propagates(self):
+        """A failed conversion must not masquerade as the requested opset."""
         model = create_simple_model()
-        original_opset = model.opset_import[0].version
 
         with (
             mock.patch(
                 "onnx.version_converter.convert_version",
                 side_effect=onnx.version_converter.ConvertError("unsupported conversion"),
             ),
-            pytest.warns(UserWarning, match="Version conversion failed"),
+            pytest.raises(onnx.version_converter.ConvertError, match="unsupported conversion"),
         ):
-            result = convert_model_version(model, target_opset=RECOMMENDED_OPSET)
+            convert_model_version(model, target_opset=RECOMMENDED_OPSET)
 
-        assert result is model
-        assert result.opset_import[0].version == original_opset
+    def test_default_domain_opset_need_not_be_first(self):
+        """Conversion normalizes custom-first imports without losing them."""
+        model = create_simple_model()
+        model.ClearField("opset_import")
+        model.opset_import.extend([helper.make_opsetid("ai.onnx", 20), helper.make_opsetid("", 13)])
+        onnx.checker.check_model(model)
+
+        result = convert_model_version(model, target_opset=20)
+
+        assert [(opset.domain, opset.version) for opset in result.opset_import] == [
+            ("", 20),
+            ("ai.onnx", 20),
+        ]
+        onnx.checker.check_model(result)
+
+    def test_missing_default_domain_opset_is_rejected(self):
+        """Conversion requires an explicit default-domain ONNX version."""
+        model = create_simple_model()
+        model.ClearField("opset_import")
+        model.opset_import.extend([helper.make_opsetid("com.example", 1)])
+
+        with pytest.raises(ValueError, match="exactly one default-domain ONNX opset"):
+            convert_model_version(model, target_opset=RECOMMENDED_OPSET)
+
+    def test_duplicate_default_domain_opsets_are_rejected(self):
+        """Conflicting default imports cannot satisfy conversion by list order."""
+        model = create_simple_model()
+        model.ClearField("opset_import")
+        model.opset_import.extend(
+            [helper.make_opsetid("", RECOMMENDED_OPSET), helper.make_opsetid("", 13)]
+        )
+
+        with pytest.raises(ValueError, match="got 2"):
+            convert_model_version(model, target_opset=RECOMMENDED_OPSET)
 
 
 class TestLoadAndPreprocess:

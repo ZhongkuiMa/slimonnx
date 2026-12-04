@@ -405,6 +405,8 @@ def _optimize_with_config(
     caller_model = model
     model = ModelProto()
     model.CopyFrom(caller_model)
+    if config.simplify_node_name and model.training_info:
+        raise ValueError("simplify_node_name does not support models with training_info")
     has_batch_dim = config.has_batch_dim
 
     graph_name = model.graph.name + "_slimmed"
@@ -494,18 +496,39 @@ def _optimize_with_config(
     initializers.update(overridable_initializers)
     if config.simplify_node_name:
         nodes, initializers = _simplify_names(
-            public_input_nodes, public_output_nodes, nodes, initializers
+            public_input_nodes,
+            public_output_nodes,
+            nodes,
+            initializers,
+            list(model.graph.value_info),
+            list(model.graph.quantization_annotation),
         )
 
     public_initializer_names = {
         value.name for value in public_input_nodes if value.name in initializers
+    }
+    live_tensor_names = {
+        *(value.name for value in public_input_nodes),
+        *(value.name for value in public_output_nodes),
+        *(name for node in nodes for name in (*node.input, *node.output) if name),
+    }
+    live_annotations = [
+        annotation
+        for annotation in model.graph.quantization_annotation
+        if annotation.tensor_name in live_tensor_names
+    ]
+    annotation_references = {
+        parameter.value
+        for annotation in live_annotations
+        for parameter in annotation.quant_parameter_tensor_names
     }
     _prune_unreferenced_initializers(
         nodes,
         initializers,
         protected_initializer_names
         | public_initializer_names
-        | {output.name for output in public_output_nodes},
+        | {output.name for output in public_output_nodes}
+        | annotation_references,
     )
 
     new_model = ModelProto()
@@ -519,6 +542,8 @@ def _optimize_with_config(
     new_model.graph.output.extend(public_output_nodes)
     new_model.graph.ClearField("initializer")
     new_model.graph.initializer.extend(initializers.values())
+    new_model.graph.ClearField("quantization_annotation")
+    new_model.graph.quantization_annotation.extend(live_annotations)
 
     live_values = {
         *(value.name for value in public_input_nodes),

@@ -70,12 +70,15 @@ def _update_node_output_names(
 
         new_output_names = []
         for idx, output_name in enumerate(node.output):
-            if output_name in output_old_new_mapping:
+            if not output_name:
+                new_output_name = ""
+            elif output_name in output_old_new_mapping:
                 new_output_name = output_old_new_mapping[output_name]
             else:
                 new_output_name = f"{node.name}_{idx}" if len(node.output) > 1 else node.name
             new_output_names.append(new_output_name)
-            node_output_names_mapping[output_name] = new_output_name
+            if output_name:
+                node_output_names_mapping[output_name] = new_output_name
 
         node.output[:] = new_output_names
 
@@ -106,6 +109,7 @@ def _rename_initializers(
     nodes: list[NodeProto],
     initializers: dict[str, TensorProto],
     public_names_mapping: dict[str, str] | None = None,
+    names_mapping: dict[str, str] | None = None,
 ) -> dict[str, TensorProto]:
     """Rename initializers and update node references.
 
@@ -118,6 +122,9 @@ def _rename_initializers(
         receive that same value name rather than an unrelated
         ``Initializer_<n>`` name.
 
+    :param names_mapping: Optional aggregate mapping to update with renamed
+        initializers for metadata rewrites.
+
     :return: New dictionary of renamed initializers
     """
     new_initializers = {}
@@ -129,6 +136,9 @@ def _rename_initializers(
         new_initializers[new_name] = initializer
         initializer.name = new_name
         initializers_name_mapping[name] = new_name
+
+    if names_mapping is not None:
+        names_mapping.update(initializers_name_mapping)
 
     for node in nodes:
         for idx, input_name in enumerate(node.input):
@@ -143,8 +153,20 @@ def _simplify_names(
     output_nodes: list[onnx.ValueInfoProto],
     nodes: list[NodeProto],
     initializers: dict[str, TensorProto],
+    value_infos: list[onnx.ValueInfoProto] | None = None,
+    quantization_annotations: list[onnx.TensorAnnotation] | None = None,
 ) -> tuple[list[NodeProto], dict[str, TensorProto]]:
-    """Simplify the names of the nodes and initializers."""
+    """Simplify graph value names and keep attached metadata references aligned.
+
+    :param input_nodes: Public graph inputs.
+    :param output_nodes: Public graph outputs.
+    :param nodes: Graph nodes.
+    :param initializers: Initializer tensors keyed by name.
+    :param value_infos: Optional intermediate value metadata to rename.
+    :param quantization_annotations: Optional quantization metadata to rename.
+
+    :return: Renamed nodes and initializers.
+    """
     node_output_names_mapping, output_old_new_mapping, counter = _rename_io_nodes(
         input_nodes, output_nodes, 0
     )
@@ -152,10 +174,19 @@ def _simplify_names(
 
     _update_node_output_names(nodes, output_old_new_mapping, node_output_names_mapping, counter)
     _update_node_input_names(nodes, node_output_names_mapping)
+    names_mapping = input_old_new_mapping | output_old_new_mapping | node_output_names_mapping
     new_initializers = _rename_initializers(
         nodes,
         initializers,
         input_old_new_mapping | output_old_new_mapping,
+        names_mapping,
     )
+
+    for value_info in value_infos or []:
+        value_info.name = names_mapping.get(value_info.name, value_info.name)
+    for annotation in quantization_annotations or []:
+        annotation.tensor_name = names_mapping.get(annotation.tensor_name, annotation.tensor_name)
+        for parameter in annotation.quant_parameter_tensor_names:
+            parameter.value = names_mapping.get(parameter.value, parameter.value)
 
     return nodes, new_initializers

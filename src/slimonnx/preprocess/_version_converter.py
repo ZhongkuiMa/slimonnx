@@ -41,9 +41,21 @@ def convert_model_version(
 
     :param warn_on_diff: Warn if target differs from recommended.
 
-    :return: Converted model (IR version set automatically by ONNX)
+    :return: Converted model (IR version set automatically by ONNX).
+
+    :raises ValueError: If the model has no default-domain opset import.
+    :raises onnx.version_converter.ConvertError: If ONNX cannot perform the conversion.
     """
-    current_opset = model.opset_import[0].version if model.opset_import else 0
+    default_opsets = [
+        opset for opset in model.opset_import if opset.domain == onnx.defs.ONNX_DOMAIN
+    ]
+    if len(default_opsets) != 1:
+        raise ValueError(
+            f"Model must have exactly one default-domain ONNX opset import, "
+            f"got {len(default_opsets)}"
+        )
+    default_opset = default_opsets[0]
+    current_opset = default_opset.version
 
     # Warn if target_opset is outside recommended range
     if warn_on_diff and not (MIN_TESTED_OPSET <= target_opset <= MAX_TESTED_OPSET):
@@ -57,20 +69,32 @@ def convert_model_version(
 
     # Convert if different
     if current_opset != target_opset:
-        try:
-            model = version_converter.convert_version(model, target_opset)
-        except (
-            version_converter.ConvertError,
-            ValueError,
-            RuntimeError,
-            AttributeError,
-        ) as error:
-            warnings.warn(
-                f"Version conversion failed from opset {current_opset} to {target_opset}: {error}. "
-                f"Keeping original opset version.",
-                UserWarning,
-                stacklevel=2,
-            )
+        conversion_model = ModelProto()
+        conversion_model.CopyFrom(model)
+        imports = list(conversion_model.opset_import)
+        conversion_model.ClearField("opset_import")
+        conversion_model.opset_import.extend(
+            [default_opset, *(opset for opset in imports if opset.domain != onnx.defs.ONNX_DOMAIN)]
+        )
+        custom_imports = [
+            (opset.domain, opset.version)
+            for opset in imports
+            if opset.domain != onnx.defs.ONNX_DOMAIN
+        ]
+        model = version_converter.convert_version(conversion_model, target_opset)
+        converted_default = next(
+            (opset for opset in model.opset_import if opset.domain == onnx.defs.ONNX_DOMAIN),
+            None,
+        )
+        converted_custom = [
+            (opset.domain, opset.version)
+            for opset in model.opset_import
+            if opset.domain != onnx.defs.ONNX_DOMAIN
+        ]
+        if converted_default is None or converted_default.version != target_opset:
+            raise RuntimeError(f"ONNX conversion did not produce target opset {target_opset}")
+        if converted_custom != custom_imports:
+            raise RuntimeError("ONNX conversion changed custom-domain opset imports")
 
     return model
 

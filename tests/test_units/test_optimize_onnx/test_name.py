@@ -6,9 +6,11 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import onnx
 import pytest
 from onnx import helper
 
+from slimonnx.optimize_onnx import optimize_onnx
 from slimonnx.optimize_onnx._name import (
     _rename_initializers,
     _rename_io_nodes,
@@ -102,6 +104,16 @@ class TestUpdateNodeOutputNames:
         assert list(n.output) == ["output_0"]
         assert node_output_map["original_Y"] == "output_0"
 
+    def test_optional_output_slot_stays_empty(self):
+        """An omitted optional output is a sentinel, not a tensor name."""
+        node = helper.make_node("Dropout", inputs=["x"], outputs=["y", ""])
+        node_output_map: dict[str, str] = {}
+
+        _update_node_output_names([node], {}, node_output_map, start_counter=0)
+
+        assert list(node.output) == ["Dropout_0_0", ""]
+        assert node_output_map == {"y": "Dropout_0_0"}
+
 
 class TestUpdateNodeInputNames:
     """_update_node_input_names rewrites node inputs from a mapping."""
@@ -175,3 +187,84 @@ class TestSimplifyNames:
         assert list(new_nodes[0].input) == ["input_0", "Initializer_0"]
         assert list(new_nodes[0].output) == ["output_1"]
         assert "Initializer_0" in new_inits
+
+    def test_value_info_and_quantization_annotations_follow_tensor_names(self):
+        """Metadata references stay attached to renamed graph values."""
+        input_info = create_tensor_value_info("X", "float32", [1])
+        output_info = create_tensor_value_info("Y", "float32", [1])
+        value_info = create_tensor_value_info("hidden", "float32", [1])
+        scale = create_initializer("scale", np.array([0.5], dtype=np.float32))
+        zero = create_initializer("zero", np.array([0], dtype=np.uint8))
+        nodes = [
+            helper.make_node("QuantizeLinear", ["X", "scale", "zero"], ["hidden"], name="quantize"),
+            helper.make_node("Identity", ["hidden"], ["Y"], name="identity"),
+        ]
+        annotation = onnx.TensorAnnotation(tensor_name="hidden")
+        annotation.quant_parameter_tensor_names.add(key="SCALE_TENSOR", value="scale")
+
+        new_nodes, new_initializers = _simplify_names(
+            [input_info],
+            [output_info],
+            nodes,
+            {"scale": scale, "zero": zero},
+            [value_info],
+            [annotation],
+        )
+
+        assert value_info.name == "QuantizeLinear_2"
+        assert annotation.tensor_name == "QuantizeLinear_2"
+        assert annotation.quant_parameter_tensor_names[0].value == "Initializer_0"
+        assert list(new_nodes[0].input) == ["input_0", "Initializer_0", "Initializer_1"]
+        assert set(new_initializers) == {"Initializer_0", "Initializer_1"}
+
+    def test_optimized_model_keeps_renamed_metadata_references(self):
+        """The public optimizer emits self-consistent renamed metadata."""
+        input_info = create_tensor_value_info("X", "float32", [1])
+        output_info = create_tensor_value_info("Y", "float32", [1])
+        value_info = create_tensor_value_info("hidden", "float32", [1])
+        bias = create_initializer("bias", np.array([0.5], dtype=np.float32))
+        scale = create_initializer("scale", np.array([0.25], dtype=np.float32))
+        nodes = [
+            helper.make_node("Add", ["X", "bias"], ["hidden"]),
+            helper.make_node("Relu", ["hidden"], ["Y"]),
+        ]
+        graph = helper.make_graph(
+            nodes,
+            "metadata_rename",
+            [input_info],
+            [output_info],
+            [bias, scale],
+            value_info=[value_info],
+        )
+        annotation = graph.quantization_annotation.add(tensor_name="hidden")
+        annotation.quant_parameter_tensor_names.add(key="SCALE_TENSOR", value="scale")
+        model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 21)])
+
+        optimized = optimize_onnx(
+            model,
+            simplify_node_name=True,
+            remove_dropout=False,
+            has_batch_dim=False,
+        )
+        onnx.checker.check_model(optimized)
+
+        assert [value.name for value in optimized.graph.value_info] == ["Add_2"]
+        renamed_annotation = optimized.graph.quantization_annotation[0]
+        assert renamed_annotation.tensor_name == "Add_2"
+        assert renamed_annotation.quant_parameter_tensor_names[0].value == "Initializer_1"
+        assert [initializer.name for initializer in optimized.graph.initializer] == [
+            "Initializer_0",
+            "Initializer_1",
+        ]
+
+    def test_name_simplification_rejects_training_info(self):
+        """Renaming fails closed rather than leaving stale training bindings."""
+        input_info = create_tensor_value_info("X", "float32", [1])
+        output_info = create_tensor_value_info("Y", "float32", [1])
+        node = helper.make_node("Identity", ["X"], ["Y"])
+        graph = helper.make_graph([node], "training_model", [input_info], [output_info])
+        model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 21)])
+        model.training_info.add()
+
+        with pytest.raises(ValueError, match="does not support models with training_info"):
+            optimize_onnx(model, simplify_node_name=True)
