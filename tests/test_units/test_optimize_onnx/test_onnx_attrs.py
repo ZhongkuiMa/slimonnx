@@ -7,7 +7,7 @@ from typing import Any
 import numpy as np
 import pytest
 from _helpers import create_initializer
-from onnx import TensorProto, helper
+from onnx import AttributeProto, TensorProto, helper, numpy_helper
 
 from slimonnx.optimize_onnx._onnx_attrs import (
     check_pads_symmetric,
@@ -53,14 +53,85 @@ class TestScanAttrs:
         result = scan_attrs(defaults, [attr])
         assert result[attr_name] == expected
 
-    def test_undefined_type_returns_none(self):
-        """Test undefined attribute type returns None."""
-        defaults: dict[str, Any] = {}
-        attr = helper.AttributeProto()
-        attr.name = "undefined_attr"
-        attr.type = 0  # UNDEFINED
-        result = scan_attrs(defaults, [attr])
-        assert result["undefined_attr"] is None
+    def test_decodes_strings_tuple(self):
+        """STRINGS attributes retain every decoded value."""
+        attr = helper.make_attribute("labels", ["alpha", "beta"])
+
+        result = scan_attrs({}, [attr])
+
+        assert result["labels"] == ("alpha", "beta")
+
+    def test_converts_tensors_tuple(self):
+        """TENSORS attributes retain every tensor as an array."""
+        first = np.array([1.0, 2.0], dtype=np.float32)
+        second = np.array([3], dtype=np.int64)
+        attr = helper.make_attribute(
+            "values", [numpy_helper.from_array(first), numpy_helper.from_array(second)]
+        )
+
+        result = scan_attrs({}, [attr])
+
+        assert isinstance(result["values"], tuple)
+        np.testing.assert_array_equal(result["values"][0], first)
+        np.testing.assert_array_equal(result["values"][1], second)
+
+    def test_preserves_graphs_tuple(self):
+        """GRAPHS attributes retain every graph proto."""
+        graphs = [
+            helper.make_graph([], "first", [], []),
+            helper.make_graph([], "second", [], []),
+        ]
+        attr = helper.make_attribute("branches", graphs)
+
+        result = scan_attrs({}, [attr])
+
+        assert tuple(graph.name for graph in result["branches"]) == ("first", "second")
+        assert tuple(graph.SerializeToString() for graph in result["branches"]) == tuple(
+            graph.SerializeToString() for graph in graphs
+        )
+
+    def test_preserves_sparse_tensors(self):
+        """Sparse tensor attributes retain scalar and repeated protos."""
+        sparse_tensor = helper.make_sparse_tensor(
+            helper.make_tensor("values", TensorProto.FLOAT, [1], [4.0]),
+            helper.make_tensor("indices", TensorProto.INT64, [1], [1]),
+            [3],
+        )
+        attrs = [
+            helper.make_attribute("sparse", sparse_tensor),
+            helper.make_attribute("sparse_values", [sparse_tensor]),
+        ]
+
+        result = scan_attrs({}, attrs)
+
+        assert result["sparse"].SerializeToString() == sparse_tensor.SerializeToString()
+        assert tuple(value.SerializeToString() for value in result["sparse_values"]) == (
+            sparse_tensor.SerializeToString(),
+        )
+
+    def test_preserves_type_protos(self):
+        """Type attributes retain scalar and repeated protos."""
+        float_type = helper.make_tensor_type_proto(TensorProto.FLOAT, [2, 3])
+        int_type = helper.make_tensor_type_proto(TensorProto.INT64, [4])
+        attrs = [
+            helper.make_attribute("value_type", float_type),
+            helper.make_attribute("value_types", [float_type, int_type]),
+        ]
+
+        result = scan_attrs({}, attrs)
+
+        assert result["value_type"].SerializeToString() == float_type.SerializeToString()
+        assert tuple(value.SerializeToString() for value in result["value_types"]) == (
+            float_type.SerializeToString(),
+            int_type.SerializeToString(),
+        )
+
+    def test_rejects_undefined_type(self):
+        """UNDEFINED attributes fail instead of becoming apparent values."""
+        attr = AttributeProto(name="missing", type=AttributeProto.UNDEFINED)
+
+        with pytest.raises(NotImplementedError, match="Attribute missing with type 0"):
+            scan_attrs({}, [attr])
 
 
 class TestCheckPadsSymmetric:

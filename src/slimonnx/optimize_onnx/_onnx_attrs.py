@@ -3,11 +3,11 @@
 __docformat__ = "restructuredtext"
 __all__ = ["get_onnx_attrs"]
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 import onnx
-from onnx import NodeProto, TensorProto
+from onnx import AttributeProto, NodeProto, TensorProto
 
 from slimonnx._constants import DEFAULT_GEMM_ATTRS
 from slimonnx.optimize_onnx._constants import AUTO_PAD_NOTSET
@@ -16,23 +16,27 @@ from slimonnx.optimize_onnx._constants import AUTO_PAD_NOTSET
 # Recovered into slimonnx when shapeonnx removed its public EXTRACT_ATTR_MAP
 # (ShapeONNX v2026.5.4 onnx_attrs cleanup kept only the op-type _EXTRACT_ATTRS_MAP);
 # slimonnx owns its own copy rather than depend on a removed shapeonnx internal.
-EXTRACT_ATTR_MAP: dict[int, Any] = {
-    0: lambda x: None,  # UNDEFINED
-    1: lambda x: x.f,  # FLOAT
-    2: lambda x: x.i,  # INT
-    3: lambda x: x.s.decode("utf-8"),  # STRING
-    4: lambda x: onnx.numpy_helper.to_array(x.t),  # TENSOR
-    5: lambda x: x.g,  # GRAPH
-    6: lambda x: tuple(x.floats),  # FLOATS
-    7: lambda x: tuple(x.ints),  # INTS
-    8: lambda x: None,  # STRINGS
-    9: lambda x: None,  # TENSORS
-    10: lambda x: None,  # GRAPHS
-    11: lambda x: None,  # SPARSE_TENSOR
+EXTRACT_ATTR_MAP: dict[int, Callable[[AttributeProto], Any]] = {
+    AttributeProto.FLOAT: lambda attr: attr.f,
+    AttributeProto.INT: lambda attr: attr.i,
+    AttributeProto.STRING: lambda attr: attr.s.decode("utf-8"),
+    AttributeProto.TENSOR: lambda attr: onnx.numpy_helper.to_array(attr.t),
+    AttributeProto.GRAPH: lambda attr: attr.g,
+    AttributeProto.FLOATS: lambda attr: tuple(attr.floats),
+    AttributeProto.INTS: lambda attr: tuple(attr.ints),
+    AttributeProto.STRINGS: lambda attr: tuple(value.decode("utf-8") for value in attr.strings),
+    AttributeProto.TENSORS: lambda attr: tuple(
+        onnx.numpy_helper.to_array(value) for value in attr.tensors
+    ),
+    AttributeProto.GRAPHS: lambda attr: tuple(attr.graphs),
+    AttributeProto.SPARSE_TENSOR: lambda attr: attr.sparse_tensor,
+    AttributeProto.SPARSE_TENSORS: lambda attr: tuple(attr.sparse_tensors),
+    AttributeProto.TYPE_PROTO: lambda attr: attr.tp,
+    AttributeProto.TYPE_PROTOS: lambda attr: tuple(attr.type_protos),
 }
 
 
-def scan_attrs(default_attrs: dict[str, Any], attrs) -> dict[str, Any]:
+def scan_attrs(default_attrs: dict[str, Any], attrs: Iterable[AttributeProto]) -> dict[str, Any]:
     """Scan and extract ONNX node attributes.
 
     :param default_attrs: Default attribute values.
