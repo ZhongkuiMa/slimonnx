@@ -190,6 +190,8 @@ def clear_onnx_docstring(model: ModelProto) -> ModelProto:
 | 7.9 | A fusion must preserve every declared graph output. An intermediate tensor that is also a graph output is an observable value, not a disposable single-consumer edge. | ☐ |
 | 7.10 | A fusion must absorb every semantic operator attribute before clearing attributes or replacing nodes, including affine scale factors and transpose flags. | ☐ |
 | 7.11 | A pass may mutate an initializer only after ownership is private to that consumer. Shared or graph-output initializers require copy-on-write, and only a terminal reference scan may prune the originals. | ☐ |
+| 7.12 | A fusion must establish every algebraic and geometry precondition before mutating nodes or initializers. An ineligible pair is an atomic no-op. | ☐ |
+| 7.13 | Node-count reduction is not correctness evidence. Every semantics-changing fusion needs a before/after runtime oracle with nontrivial parameters that expose its bias, scale, and geometry terms. | ☐ |
 
 ---
 
@@ -308,7 +310,7 @@ tests/
 | 14.7 | Benchmark tests go in `test_benchmarks/` and are excluded from default `pytest` runs | ☐ |
 | 14.8 | ONNX test models are generated in fixtures or loaded from test data files | ☐ |
 | 14.9 | **Default test suite**: `pytest` runs `tests/test_units/` by default. Benchmark tests in `test_benchmarks/` are opt-in | ☐ |
-| 14.10 | **No `@pytest.mark.skip`** in committed code — use conditional early return with `[REVIEW]` comment | ☐ |
+| 14.10 | **Portable unit tests never disappear**: no `skip`, `xfail`, or conditional bare return. Optional-runtime contracts belong to an explicit test tier whose missing prerequisite fails collection. Enforced by `check_test_contracts.py`. | ☐ |
 
 ---
 

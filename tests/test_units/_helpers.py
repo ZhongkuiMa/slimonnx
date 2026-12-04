@@ -89,6 +89,31 @@ def run_onnx_model(model, inputs_dict):
         raise RuntimeError(f"Failed to run model: {e}") from e
 
 
+def assert_models_equivalent(original, optimized, inputs_dict, *, rtol=1e-5, atol=1e-6):
+    """Assert that two ONNX models return the same outputs for fixed inputs."""
+    expected = run_onnx_model(original, inputs_dict)
+    actual = run_onnx_model(optimized, inputs_dict)
+    assert len(actual) == len(expected)
+    for actual_value, expected_value in zip(actual, expected, strict=True):
+        np.testing.assert_allclose(actual_value, expected_value, rtol=rtol, atol=atol)
+
+
+def graph_payload(model):
+    """Return serialized nodes and initializers, excluding non-semantic graph metadata."""
+    return (
+        tuple(
+            (
+                node.op_type,
+                tuple(node.input),
+                tuple(node.output),
+                tuple(attribute.SerializeToString() for attribute in node.attribute),
+            )
+            for node in model.graph.node
+        ),
+        tuple(initializer.SerializeToString() for initializer in model.graph.initializer),
+    )
+
+
 def get_input_names(model):
     """Get list of input tensor names from model."""
     return [inp.name for inp in model.graph.input]

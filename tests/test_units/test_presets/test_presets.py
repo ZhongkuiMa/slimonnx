@@ -2,6 +2,8 @@
 
 __docformat__ = "restructuredtext"
 
+from dataclasses import fields
+
 import pytest
 
 from slimonnx._configs import OptimizationConfig
@@ -287,23 +289,12 @@ class TestAllOptimizations:
         """Test that all_optimizations enables all optimization flags."""
         config = all_optimizations()
 
-        # Check all optimization flags are True
-        assert config.fuse_matmul_add is True
-        assert config.fuse_conv_bn is True
-        assert config.fuse_bn_conv is True
-        assert config.fuse_conv_transpose_bn is True
-        assert config.fuse_bn_conv_transpose is True
-        assert config.fuse_gemm_reshape_bn is True
-        assert config.fuse_bn_reshape_gemm is True
-        assert config.fuse_bn_gemm is True
-        assert config.fuse_transpose_bn_transpose is True
-        assert config.fuse_transpose_matmul_transpose is True
-        assert config.fuse_gemm_gemm is True
-        assert config.simplify_conv_to_flatten_gemm is True
-        assert config.remove_redundant_operations is True
-        assert config.constant_folding is True
-        assert config.canonicalize_quantization is True
-        assert config.simplify_node_name is True
+        disabled = {
+            field.name
+            for field in fields(config)
+            if field.name != "has_batch_dim" and getattr(config, field.name) is not True
+        }
+        assert disabled == set()
 
     def test_returns_optimization_config(self):
         """Test that all_optimizations returns OptimizationConfig."""

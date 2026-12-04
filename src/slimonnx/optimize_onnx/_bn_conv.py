@@ -34,6 +34,7 @@ _LinearParamGetter = Callable[
 
 
 _LinearMatchFn = Callable[[NodeProto, dict[str, TensorProto]], bool]
+_PairEligibilityFn = Callable[[NodeProto, NodeProto, dict[str, TensorProto]], bool]
 _BiasFormulaFn = Callable[
     [np.ndarray, np.ndarray, np.ndarray, np.ndarray, tuple[int, ...], tuple[int, ...]],
     np.ndarray,
@@ -64,6 +65,44 @@ def _generic_bn_to_op_bias(
     )
 
 
+def _can_fuse_bn_conv_transpose(
+    conv_node: NodeProto,
+    bn_node: NodeProto,
+    initializers: dict[str, TensorProto],
+) -> bool:
+    """Return whether BN->ConvTranspose has a spatially constant bias term.
+
+    A nonzero BatchNorm intercept passed through a general transposed
+    convolution produces a position-dependent tensor at kernel boundaries.
+    It can be represented by the ConvTranspose bias only when the operation is
+    pointwise and one-to-one. A zero intercept is safe for every supported
+    geometry because only the input-channel scale remains.
+    """
+    weight, _bias, attrs = _get_conv_transpose_params(
+        conv_node, initializers, remove_initializers=False
+    )
+    epsilon, scale, bn_param_bias, mean, var = _get_batchnorm_params(
+        bn_node, initializers, remove_initializers=False
+    )
+    _bn_weight, bn_bias = compute_batchnorm_fusion_params(
+        epsilon,
+        scale,
+        bn_param_bias,
+        mean,
+        var,
+        weight.dtype,
+    )
+    if bool(np.all(bn_bias == 0)):
+        return True
+    return bool(
+        tuple(attrs["kernel_shape"]) == (1, 1)
+        and tuple(attrs["strides"]) == (1, 1)
+        and tuple(attrs["pads"]) == (0, 0, 0, 0)
+        and tuple(attrs["output_padding"]) == (0, 0)
+        and attrs["output_shape"] is None
+    )
+
+
 def _fuse_conv_bn_generic(
     nodes: list[NodeProto],
     initializers: dict[str, TensorProto],
@@ -77,6 +116,7 @@ def _fuse_conv_bn_generic(
     bias_reduce_axes: tuple[int, ...],
     skip_padded: bool,
     bias_bn_to_op_fn: _BiasFormulaFn = _generic_bn_to_op_bias,
+    can_fuse_pair: _PairEligibilityFn | None = None,
     graph_output_names: set[str] | None = None,
 ) -> list[NodeProto]:
     """Fuse a BN/conv-family op pair in either direction.
@@ -126,6 +166,9 @@ def _fuse_conv_bn_generic(
         ``bias + bn_bias`` that exploits the per-channel-independent
         structure.
 
+    :param can_fuse_pair: Optional read-only eligibility predicate evaluated
+        before nodes or initializers are mutated.
+
     :return: New node list with matched pairs fused into a single linear op.
     """
     if (conv_op_type is None) == (match_linear_node is None):
@@ -162,6 +205,10 @@ def _fuse_conv_bn_generic(
             continue
 
         conv_node, bn_node = linear_candidate, bn_candidate
+
+        if can_fuse_pair is not None and not can_fuse_pair(conv_node, bn_node, initializers):
+            pre_node = node
+            continue
 
         # Padding-skip check is dry-run: read attrs without popping initializers
         # so a skip leaves the graph untouched.
@@ -295,9 +342,11 @@ def _fuse_conv_transpose_bn_or_bn_conv_transpose(
     """Fuse ConvTranspose+BN or BN+ConvTranspose pattern.
 
     ConvTranspose weight layout is ``(in_C, out_C/group, kH, kW)``; the
-    channel axes are swapped versus Conv. There is no padding-skip on
-    ConvTranspose: legacy behaviour did not guard the bn_to_op direction
-    and tests pin it.
+    channel axes are swapped versus Conv. The BN->ConvTranspose direction is
+    fused only when the BatchNorm intercept is zero or the transposed
+    convolution is pointwise and one-to-one. General nonzero intercepts
+    produce a position-dependent boundary term that a channel bias cannot
+    represent.
 
     :param nodes: List of ONNX nodes.
 
@@ -318,5 +367,6 @@ def _fuse_conv_transpose_bn_or_bn_conv_transpose(
         weight_axis_bn_to_op=(-1, 1, 1, 1),
         bias_reduce_axes=(0, 2, 3),
         skip_padded=False,
+        can_fuse_pair=None if is_conv_transpose_bn else _can_fuse_bn_conv_transpose,
         graph_output_names=graph_output_names,
     )

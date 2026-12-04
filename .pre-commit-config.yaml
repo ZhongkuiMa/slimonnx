@@ -32,6 +32,13 @@ repos:
   # test failure is caught locally BEFORE push, not only on GitHub.
   - repo: local
     hooks:
+      - id: unit-test-contracts
+        name: slimonnx deterministic unit-test contracts
+        entry: python check_test_contracts.py
+        language: system
+        pass_filenames: false
+        files: ^(CONVENTIONS\.md|check_test_contracts\.py|tests/test_units/.*\.py)$
+
       - id: mypy
         name: slimonnx type check
         entry: mypy --config-file pyproject.toml

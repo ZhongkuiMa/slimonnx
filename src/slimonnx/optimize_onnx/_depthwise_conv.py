@@ -3,9 +3,6 @@
 __docformat__ = "restructuredtext"
 __all__ = ["_fuse_depthwise_conv_bn_or_bn_depthwise_conv"]
 
-from typing import cast
-
-import numpy as np
 from onnx import NodeProto, TensorProto
 
 from slimonnx.optimize_onnx._bn_conv import _fuse_conv_bn_generic
@@ -57,25 +54,6 @@ def _is_depthwise_conv(node: NodeProto, initializers: dict[str, TensorProto]) ->
     return bool(in_channels_per_group == 1 and group == out_channels)
 
 
-def _depthwise_simplified_bias(
-    _weight: np.ndarray,
-    bias: np.ndarray,
-    _bn_weight: np.ndarray,
-    bn_bias: np.ndarray,
-    _weight_axis_bn_to_op: tuple[int, ...],
-    _bias_reduce_axes: tuple[int, ...],
-) -> np.ndarray:
-    """Return the simplified depthwise BN->Conv bias: ``bias + bn_bias``.
-
-    For depthwise convolution every output channel is computed from a
-    single input channel with its own ``(1, kH, kW)`` filter, so the
-    generic ``bias + sum_{spatial}(W * beta)`` term collapses to a
-    per-channel scalar ``bias + bn_bias`` (legacy historical formula --
-    not the mathematically exact closed form in general).
-    """
-    return cast(np.ndarray, bias + bn_bias)
-
-
 def _fuse_depthwise_conv_bn_or_bn_depthwise_conv(
     nodes: list[NodeProto],
     initializers: dict[str, TensorProto],
@@ -92,8 +70,10 @@ def _fuse_depthwise_conv_bn_or_bn_depthwise_conv(
 
     - DepthwiseConv->BN: ``new_weight = weight * gamma.reshape(-1, 1, 1, 1)``;
       ``new_bias = bias * gamma + beta``.
-    - BN->DepthwiseConv: same ``new_weight``; ``new_bias = bias + beta``
-      (simplified per-channel form; see ``_depthwise_simplified_bias``).
+    - BN->DepthwiseConv: same ``new_weight``;
+      ``new_bias = bias + sum_spatial(weight * beta)``. This direction is
+      skipped when Conv has padding because the boundary term is then
+      position-dependent.
 
     :param nodes: List of nodes.
 
@@ -111,8 +91,7 @@ def _fuse_depthwise_conv_bn_or_bn_depthwise_conv(
         conv_first=is_conv_bn,
         weight_axis_op_to_bn=(-1, 1, 1, 1),
         weight_axis_bn_to_op=(-1, 1, 1, 1),
-        bias_reduce_axes=(),
-        skip_padded=False,
-        bias_bn_to_op_fn=_depthwise_simplified_bias,
+        bias_reduce_axes=(1, 2, 3),
+        skip_padded=True,
         graph_output_names=graph_output_names,
     )
