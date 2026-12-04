@@ -510,3 +510,42 @@ class TestConvTransposeBNFusion:
 
         optimized = optimize_onnx(model, fuse_conv_bn=True, has_batch_dim=True)
         assert optimized
+
+    def test_fusion_preserves_sibling_shared_weight_and_bias(self):
+        """Fusing one Conv branch cannot rewrite a sibling's parameters."""
+        x = create_tensor_value_info("X", "float32", [1, 1, 1, 1])
+        outputs = [
+            create_tensor_value_info("fused", "float32", [1, 1, 1, 1]),
+            create_tensor_value_info("sibling", "float32", [1, 1, 1, 1]),
+        ]
+        initializers = [
+            create_initializer("W", np.array([[[[2.0]]]], dtype=np.float32)),
+            create_initializer("B", np.array([0.0], dtype=np.float32)),
+            create_initializer("scale", np.array([3.0], dtype=np.float32)),
+            create_initializer("bn_bias", np.array([0.0], dtype=np.float32)),
+            create_initializer("mean", np.array([0.0], dtype=np.float32)),
+            create_initializer("var", np.array([1.0], dtype=np.float32)),
+        ]
+        nodes = [
+            helper.make_node("Conv", ["X", "W", "B"], ["conv_out"]),
+            helper.make_node(
+                "BatchNormalization",
+                ["conv_out", "scale", "bn_bias", "mean", "var"],
+                ["fused"],
+            ),
+            helper.make_node("Conv", ["X", "W", "B"], ["sibling"]),
+        ]
+        model = create_minimal_onnx_model(nodes, [x], outputs, initializers)
+        original = model.SerializeToString()
+
+        optimized = optimize_onnx(model, fuse_conv_bn=True, has_batch_dim=False)
+
+        feed = {"X": np.ones((1, 1, 1, 1), dtype=np.float32)}
+        expected = ort.InferenceSession(original, providers=["CPUExecutionProvider"]).run(
+            None, feed
+        )
+        actual = ort.InferenceSession(
+            optimized.SerializeToString(), providers=["CPUExecutionProvider"]
+        ).run(None, feed)
+        for actual_value, expected_value in zip(actual, expected, strict=True):
+            np.testing.assert_allclose(actual_value, expected_value, rtol=1e-5, atol=1e-6)

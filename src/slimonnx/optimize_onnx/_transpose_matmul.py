@@ -132,7 +132,7 @@ def _fuse_transpose_matmul_transpose(
 
         replacements[id(transpose_out)] = replacement
         removed_ids.update((id(transpose_in), id(matmul)))
-        if consumer_counts[weight_name] == 1:
+        if consumer_counts[weight_name] == 1 and weight_name not in graph_output_names:
             del initializers[weight_name]
 
     fused_nodes = []

@@ -20,6 +20,7 @@ def _make_pattern_model(
     dynamic_weight: bool = False,
     fanout: bool = False,
     expose_input_transpose: bool = False,
+    expose_weight: bool = False,
     input_perm: tuple[int, int] = (1, 0),
 ) -> onnx.ModelProto:
     """Build a valid rank-2 constant-left matrix multiplication pattern."""
@@ -54,6 +55,8 @@ def _make_pattern_model(
     outputs = [create_tensor_value_info("Y", "float32", [2, 4])]
     if expose_input_transpose:
         outputs.append(create_tensor_value_info("X_T", "float32", [3, 2]))
+    if expose_weight:
+        outputs.append(create_tensor_value_info("W", "float32", [4, 3]))
     if fanout:
         nodes.insert(
             1,
@@ -171,6 +174,29 @@ def test_does_not_remove_observable_input_transpose():
         "MatMul",
         "Transpose",
     ]
+    test_input = np.arange(6, dtype=np.float32).reshape(2, 3)
+    expected = _run(original, {"X": test_input})
+    actual = _run(optimized, {"X": test_input})
+    for actual_value, expected_value in zip(actual, expected, strict=True):
+        np.testing.assert_allclose(actual_value, expected_value, rtol=1e-6, atol=1e-6)
+
+
+def test_fusion_preserves_observable_weight_initializer():
+    """A fused pattern must retain a weight that is also a graph output."""
+    original = _make_pattern_model(expose_weight=True)
+    optimized = optimize_onnx(
+        copy.deepcopy(original),
+        fuse_transpose_matmul_transpose=True,
+        has_batch_dim=False,
+    )
+
+    onnx.checker.check_model(optimized)
+    initializers = {initializer.name: initializer for initializer in optimized.graph.initializer}
+    assert "W" in initializers
+    np.testing.assert_array_equal(
+        numpy_helper.to_array(initializers["W"]),
+        np.arange(12, dtype=np.float32).reshape(4, 3),
+    )
     test_input = np.arange(6, dtype=np.float32).reshape(2, 3)
     expected = _run(original, {"X": test_input})
     actual = _run(optimized, {"X": test_input})

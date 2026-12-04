@@ -19,6 +19,8 @@ from slimonnx.optimize_onnx._utils import (
     _get_conv_params,
     _get_conv_transpose_params,
     _is_only_next_node,
+    _make_unique_name,
+    _privatize_node_initializer_inputs,
     compute_batchnorm_fusion_params,
 )
 
@@ -174,6 +176,20 @@ def _fuse_conv_bn_generic(
         new_nodes.pop()
         new_nodes.pop()
 
+        protected_names = graph_output_names or set()
+        _privatize_node_initializer_inputs(
+            conv_node,
+            nodes,
+            initializers,
+            protected_names,
+        )
+        _privatize_node_initializer_inputs(
+            bn_node,
+            nodes,
+            initializers,
+            protected_names,
+        )
+
         epsilon, scale, bn_param_bias, mean, var = _get_batchnorm_params(
             bn_node, initializers, remove_initializers=True
         )
@@ -207,7 +223,13 @@ def _fuse_conv_bn_generic(
         if len(conv_node.input) > 2:
             new_bias_name = conv_node.input[2]
         else:
-            new_bias_name = conv_node.input[1] + "_bias"
+            used_names = set(initializers) | {
+                name
+                for candidate in nodes
+                for name in (*candidate.input, *candidate.output)
+                if name
+            }
+            new_bias_name = _make_unique_name(conv_node.input[1] + "_bias", used_names)
         initializers[new_weight_name] = onnx.numpy_helper.from_array(new_weight, new_weight_name)
         initializers[new_bias_name] = onnx.numpy_helper.from_array(new_bias, new_bias_name)
 
