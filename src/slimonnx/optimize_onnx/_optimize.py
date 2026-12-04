@@ -432,7 +432,12 @@ def _optimize_with_config(
         else:
             inference_value = runtime_input_nodes[value.name]
         inference_input_nodes.append(inference_value)
-    output_nodes = get_output_nodes(model, has_batch_dim)
+    public_output_nodes = []
+    for value in model.graph.output:
+        public_value = ValueInfoProto()
+        public_value.CopyFrom(value)
+        public_output_nodes.append(public_value)
+    inference_output_nodes = get_output_nodes(model, has_batch_dim)
 
     nodes = list(model.graph.node)
     nodes = convert_constant_to_initializer(nodes, initializers)
@@ -456,13 +461,13 @@ def _optimize_with_config(
     if config.remove_dropout:
         model = _remove_dropout(model)
         nodes = list(model.graph.node)
-        output_nodes = get_output_nodes(model, has_batch_dim)
+        inference_output_nodes = get_output_nodes(model, has_batch_dim)
 
     nodes, initializers = _run_shape_based_passes(
         nodes,
         initializers,
         inference_input_nodes,
-        output_nodes,
+        inference_output_nodes,
         config,
         data_types,
     )
@@ -470,11 +475,11 @@ def _optimize_with_config(
         nodes,
         initializers,
         inference_input_nodes,
-        output_nodes,
+        inference_output_nodes,
         config,
         simplify_gemm,
     )
-    nodes = _run_conv_passes(nodes, initializers, output_nodes, config)
+    nodes = _run_conv_passes(nodes, initializers, inference_output_nodes, config)
 
     if reorder_by_strict_topological_order:
         nodes = _reorder_by_strict_topological_order(nodes)
@@ -485,7 +490,9 @@ def _optimize_with_config(
         raise ValueError(f"Optimization created initializers that shadow graph inputs: {names}")
     initializers.update(overridable_initializers)
     if config.simplify_node_name:
-        nodes, initializers = _simplify_names(public_input_nodes, output_nodes, nodes, initializers)
+        nodes, initializers = _simplify_names(
+            public_input_nodes, public_output_nodes, nodes, initializers
+        )
 
     public_initializer_names = {
         value.name for value in public_input_nodes if value.name in initializers
@@ -495,7 +502,7 @@ def _optimize_with_config(
         initializers,
         protected_initializer_names
         | public_initializer_names
-        | {output.name for output in output_nodes},
+        | {output.name for output in public_output_nodes},
     )
 
     new_model = onnx.helper.make_model(
@@ -503,7 +510,7 @@ def _optimize_with_config(
             nodes,
             graph_name,
             public_input_nodes,
-            output_nodes,
+            public_output_nodes,
             list(initializers.values()),
         ),
         opset_imports=model.opset_import,

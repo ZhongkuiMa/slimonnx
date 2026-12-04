@@ -72,7 +72,7 @@ class TestOptimizationFlags:
         """Optimization preserves default and caller-overridden parameter behavior."""
         x = create_tensor_value_info("X", "float32", ["batch", 2])
         weight_input = create_tensor_value_info("W", "float32", [2, 2])
-        output = create_tensor_value_info("Y", "float32", [1, 2])
+        output = create_tensor_value_info("Y", "float32", ["batch", 2])
         default_weight = np.eye(2, dtype=np.float32)
         weight = create_initializer("W", default_weight)
         gemm = helper.make_node("Gemm", inputs=["X", "W"], outputs=["Y"])
@@ -114,6 +114,7 @@ class TestOptimizationFlags:
         weight_input = create_tensor_value_info("W", "float32", [2, 2])
         weight_input.doc_string = "caller-overridable weight"
         output = create_tensor_value_info("Y", "float32", ["batch", 2])
+        output.doc_string = "caller-owned runtime output"
         weight = create_initializer("W", np.eye(2, dtype=np.float32))
         matmul = helper.make_node("MatMul", inputs=["X", "W"], outputs=["Y"])
         model = create_minimal_onnx_model(
@@ -123,11 +124,14 @@ class TestOptimizationFlags:
             [weight],
         )
         original_inputs = [value.SerializeToString() for value in model.graph.input]
+        original_outputs = [value.SerializeToString() for value in model.graph.output]
 
         optimized = optimize_onnx(model)
 
         assert [value.SerializeToString() for value in model.graph.input] == original_inputs
         assert [value.SerializeToString() for value in optimized.graph.input] == original_inputs
+        assert [value.SerializeToString() for value in model.graph.output] == original_outputs
+        assert [value.SerializeToString() for value in optimized.graph.output] == original_outputs
 
     def test_remove_dropout_flag(self):
         """Test remove_dropout flag effect."""
