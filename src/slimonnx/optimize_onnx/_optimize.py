@@ -7,7 +7,13 @@ from typing import Any
 
 import onnx
 from onnx import ModelProto, NodeProto, TensorProto, ValueInfoProto
-from shapeonnx import get_initializers, get_input_nodes, get_output_nodes, infer_onnx_shape
+from shapeonnx import (
+    convert_constant_to_initializer,
+    get_initializers,
+    get_input_nodes,
+    get_output_nodes,
+    infer_onnx_shape,
+)
 
 from slimonnx._configs import OptimizationConfig
 from slimonnx._utils import clear_onnx_docstring
@@ -23,7 +29,7 @@ from slimonnx.optimize_onnx._bn_gemm import (
 )
 from slimonnx.optimize_onnx._bn_transpose import _fuse_transpose_batchnorm_transpose
 from slimonnx.optimize_onnx._conv import _simplify_conv_to_flatten_gemm
-from slimonnx.optimize_onnx._cst_op import _constant_to_initializer, _fuse_constant_nodes
+from slimonnx.optimize_onnx._cst_op import _fuse_constant_nodes
 from slimonnx.optimize_onnx._depthwise_conv import (
     _fuse_depthwise_conv_bn_or_bn_depthwise_conv,
 )
@@ -409,7 +415,7 @@ def _optimize_with_config(
     output_nodes = get_output_nodes(model, has_batch_dim)
 
     nodes = list(model.graph.node)
-    nodes = _constant_to_initializer(nodes, initializers)
+    nodes = convert_constant_to_initializer(nodes, initializers)
     protected_initializer_names = {value.name for value in model.graph.output}
     nodes = _canonicalize_self_mul(nodes, initializers)
     if config.canonicalize_quantization:

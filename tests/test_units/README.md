@@ -47,7 +47,7 @@ Top-level `test_presets.py` tests optimization preset configurations.
 | `test_bn_convtranspose.py` | ConvTranspose+BatchNorm fusion |
 | `test_bn_transpose_fusion.py` | Transpose+BatchNorm fusion |
 | `test_constant_folding.py` | Constant folding |
-| `test_constant_ops.py`, `test_constant_to_initializer.py` | Constant op handling |
+| `test_constant_ops.py` | Constant op handling |
 | `test_dropout_removal.py` | Dropout removal |
 | `test_gemm_gemm_fusion.py` | Gemm chain fusion |
 | `test_reshape_optimization.py` | Reshape simplification |
