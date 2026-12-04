@@ -402,6 +402,9 @@ def _optimize_with_config(
     they are pipeline invariants at the SlimONNX level but opt-in here so unit
     tests can isolate them.
     """
+    caller_model = model
+    model = ModelProto()
+    model.CopyFrom(caller_model)
     has_batch_dim = config.has_batch_dim
 
     graph_name = model.graph.name + "_slimmed"

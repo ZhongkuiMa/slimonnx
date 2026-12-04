@@ -123,11 +123,13 @@ class TestOptimizationFlags:
             [output],
             [weight],
         )
+        original_model = model.SerializeToString()
         original_inputs = [value.SerializeToString() for value in model.graph.input]
         original_outputs = [value.SerializeToString() for value in model.graph.output]
 
         optimized = optimize_onnx(model)
 
+        assert model.SerializeToString() == original_model
         assert [value.SerializeToString() for value in model.graph.input] == original_inputs
         assert [value.SerializeToString() for value in optimized.graph.input] == original_inputs
         assert [value.SerializeToString() for value in model.graph.output] == original_outputs
