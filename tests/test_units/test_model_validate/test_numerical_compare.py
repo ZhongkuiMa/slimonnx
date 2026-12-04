@@ -22,9 +22,23 @@ from slimonnx.model_validate._numerical_compare import (
     _generate_test_inputs,
     _load_test_inputs_from_file,
     _map_inputs_for_model2,
+    compare_model_outputs,
     generate_inputs_from_bounds,
     run_onnx_inference,
 )
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        pytest.param({"test_inputs": []}, id="explicit_empty_inputs"),
+        pytest.param({"num_samples": 0}, id="zero_generated_samples"),
+    ],
+)
+def test_compare_model_outputs_rejects_zero_sample_validation(kwargs):
+    """A zero-sample comparison cannot report successful validation."""
+    with pytest.raises(ValueError, match=r"at least one sample|must be positive"):
+        compare_model_outputs("unused-original.onnx", "unused-optimized.onnx", **kwargs)
 
 
 class TestGenerateInputsFromBounds:
@@ -317,21 +331,21 @@ class TestLoadTestInputsFromFile:
         npz_path = tmp_path / "test.npz"
         np.savez(npz_path, unknown=np.array([1.0, 2.0]))
 
-        result = _load_test_inputs_from_file(str(npz_path), num_samples=5)
-        assert result is None
+        with pytest.raises(ValueError, match="must contain an 'inputs' or 'X'"):
+            _load_test_inputs_from_file(str(npz_path), num_samples=5)
 
     def test_unsupported_format(self, tmp_path):
         """Test error with unsupported file format."""
         txt_path = tmp_path / "test.txt"
         txt_path.write_text("test")
 
-        result = _load_test_inputs_from_file(str(txt_path), num_samples=5)
-        assert result is None
+        with pytest.raises(ValueError, match="Unsupported test data format"):
+            _load_test_inputs_from_file(str(txt_path), num_samples=5)
 
     def test_nonexistent_file(self):
         """Test error with non-existent file."""
-        result = _load_test_inputs_from_file("/nonexistent/path/test.npy", num_samples=5)
-        assert result is None
+        with pytest.raises(ValueError, match="Failed to load test data"):
+            _load_test_inputs_from_file("/nonexistent/path/test.npy", num_samples=5)
 
     def test_num_samples_limit(self, tmp_path):
         """Test limiting number of loaded samples."""

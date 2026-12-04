@@ -124,6 +124,7 @@ class TestSlimONNXValidationFailure:
             output_path = f.name
 
         onnx.save(simple_model, input_path)
+        Path(output_path).write_bytes(b"previous artifact")
 
         try:
             config = OptimizationConfig(remove_dropout=True)
@@ -143,6 +144,8 @@ class TestSlimONNXValidationFailure:
                 pytest.raises(ValueError, match="Validation failed"),
             ):
                 slim_onnx.slim(input_path, output_path, config=config, validation=validation)
+            assert Path(output_path).read_bytes() == b"previous artifact"
+            assert not list(Path(output_path).parent.glob(f".{Path(output_path).name}.*.tmp"))
         finally:
             Path(input_path).unlink(missing_ok=True)
             Path(output_path).unlink(missing_ok=True)

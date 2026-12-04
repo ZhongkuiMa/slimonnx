@@ -7,8 +7,6 @@ __all__ = [
     "run_onnx_inference",
 ]
 
-import warnings
-
 import numpy as np
 import onnx
 import onnxruntime as ort
@@ -77,14 +75,15 @@ def run_onnx_inference(
 
 def _load_test_inputs_from_file(
     test_data_path: str, num_samples: int
-) -> list[dict[str, np.ndarray]] | None:
+) -> list[dict[str, np.ndarray]]:
     """Load test inputs from file (.npy or .npz).
 
     :param test_data_path: Path to test data file.
 
     :param num_samples: Maximum number of samples to load.
 
-    :return: List of input dictionaries or None if loading fails
+    :return: Non-empty list of input dictionaries.
+    :raises ValueError: If the file cannot supply at least one valid sample.
     """
     try:
         # Load test inputs from file (npy or npz)
@@ -107,18 +106,19 @@ def _load_test_inputs_from_file(
                     {"input": x_data[i]} for i in range(min(num_samples, x_data.shape[0]))
                 ]
             else:
-                return None
+                raise ValueError("NPZ test data must contain an 'inputs' or 'X' array")
         else:
             raise ValueError(f"Unsupported test data format: {test_data_path}")
 
-        if test_inputs is not None and len(test_inputs) > num_samples:
+        if len(test_inputs) > num_samples:
             test_inputs = test_inputs[:num_samples]
+        if not test_inputs:
+            raise ValueError("Test data contains no samples")
 
         return test_inputs
 
     except (OSError, ValueError, IndexError, KeyError) as error:
-        warnings.warn(f"Failed to load test data: {error}", UserWarning, stacklevel=2)
-        return None
+        raise ValueError(f"Failed to load test data from {test_data_path}: {error}") from error
 
 
 def _generate_test_inputs(
@@ -261,11 +261,14 @@ def compare_model_outputs(
 
     :return: Comparison report dictionary
     """
+    if num_samples <= 0:
+        raise ValueError("num_samples must be positive")
+    if test_inputs is not None and not test_inputs:
+        raise ValueError("test_inputs must contain at least one sample")
     if test_inputs is None:
         if test_data_path is not None:
             test_inputs = _load_test_inputs_from_file(test_data_path, num_samples)
-
-        if test_inputs is None:
+        else:
             test_inputs = _generate_test_inputs(model1_path, input_bounds, num_samples)
 
     session1 = ort.InferenceSession(model1_path, providers=["CPUExecutionProvider"])

@@ -4,6 +4,7 @@ __docformat__ = "restructuredtext"
 __all__ = ["SlimONNX"]
 
 import logging
+import tempfile
 import time
 import warnings
 from pathlib import Path
@@ -179,21 +180,36 @@ class SlimONNX:
             target_path = str(Path(onnx_path).with_name(Path(onnx_path).stem + "_simplified.onnx"))
         target_path_obj = Path(target_path)
         target_path_obj.parent.mkdir(parents=True, exist_ok=True)
-        onnx.save(new_model, str(target_path_obj))
-        export_time = time.perf_counter() - t
-        _logger.info(f"  Export: saved to {target_path} ({export_time:.4f}s)")
+        with tempfile.NamedTemporaryFile(
+            dir=target_path_obj.parent,
+            prefix=f".{target_path_obj.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as staged_file:
+            staged_path = Path(staged_file.name)
+        published = False
+        try:
+            onnx.save(new_model, str(staged_path))
+            export_time = time.perf_counter() - t
 
-        validation_result = None
-        if validation.validate_outputs:
-            t = time.perf_counter()
-            validation_result = self.validate_outputs(onnx_path, target_path, validation)
-            _logger.info(f"  Validate: outputs compared ({time.perf_counter() - t:.4f}s)")
-            if not validation_result["all_match"]:
-                raise ValueError(
-                    f"Validation failed: "
-                    f"{validation_result['failed']}/{validation_result['num_tests']} tests failed, "
-                    f"max_diff={validation_result['max_diff']:.2e}"
-                )
+            validation_result = None
+            if validation.validate_outputs:
+                t = time.perf_counter()
+                validation_result = self.validate_outputs(onnx_path, str(staged_path), validation)
+                _logger.info(f"  Validate: outputs compared ({time.perf_counter() - t:.4f}s)")
+                if not validation_result["all_match"]:
+                    raise ValueError(
+                        f"Validation failed: "
+                        f"{validation_result['failed']}/{validation_result['num_tests']} tests "
+                        f"failed, max_diff={validation_result['max_diff']:.2e}"
+                    )
+
+            staged_path.replace(target_path_obj)
+            published = True
+            _logger.info(f"  Export: saved to {target_path} ({export_time:.4f}s)")
+        finally:
+            if not published:
+                staged_path.unlink(missing_ok=True)
 
         _logger.info(f"  Total: {time.perf_counter() - t_total:.4f}s")
 
