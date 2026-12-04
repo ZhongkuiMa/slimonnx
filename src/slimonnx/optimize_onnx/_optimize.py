@@ -411,6 +411,10 @@ def _optimize_with_config(
     data_types = _infer_element_types(model) if config.remove_redundant_operations else {}
 
     initializers = get_initializers(model)
+    graph_input_names = {value.name for value in model.graph.input}
+    overridable_initializers = {
+        name: initializers.pop(name) for name in tuple(initializers) if name in graph_input_names
+    }
     input_nodes = get_input_nodes(model, initializers, has_batch_dim)
     output_nodes = get_output_nodes(model, has_batch_dim)
 
@@ -453,13 +457,22 @@ def _optimize_with_config(
 
     if reorder_by_strict_topological_order:
         nodes = _reorder_by_strict_topological_order(nodes)
+
+    conflicting_names = overridable_initializers.keys() & initializers.keys()
+    if conflicting_names:
+        names = ", ".join(sorted(conflicting_names))
+        raise ValueError(f"Optimization created initializers that shadow graph inputs: {names}")
+    initializers.update(overridable_initializers)
     if config.simplify_node_name:
         nodes, initializers = _simplify_names(input_nodes, output_nodes, nodes, initializers)
 
+    public_initializer_names = {value.name for value in input_nodes if value.name in initializers}
     _prune_unreferenced_initializers(
         nodes,
         initializers,
-        protected_initializer_names | {output.name for output in output_nodes},
+        protected_initializer_names
+        | public_initializer_names
+        | {output.name for output in output_nodes},
     )
 
     new_model = onnx.helper.make_model(

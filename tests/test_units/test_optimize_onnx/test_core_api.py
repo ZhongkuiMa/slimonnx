@@ -3,6 +3,7 @@
 __docformat__ = "restructuredtext"
 
 import numpy as np
+import onnxruntime as ort
 from _helpers import (
     create_initializer,
     create_minimal_onnx_model,
@@ -66,6 +67,46 @@ class TestOptimizationFlags:
         # With fusion, BN should be removed
         assert bn_count_no_fusion >= 0
         assert bn_count_with_fusion == 0
+
+    def test_overridable_initializer_remains_a_runtime_input(self):
+        """Optimization preserves default and caller-overridden parameter behavior."""
+        x = create_tensor_value_info("X", "float32", [1, 2])
+        weight_input = create_tensor_value_info("W", "float32", [2, 2])
+        output = create_tensor_value_info("Y", "float32", [1, 2])
+        default_weight = np.eye(2, dtype=np.float32)
+        weight = create_initializer("W", default_weight)
+        gemm = helper.make_node("Gemm", inputs=["X", "W"], outputs=["Y"])
+        model = create_minimal_onnx_model(
+            [gemm],
+            [x, weight_input],
+            [output],
+            [weight],
+        )
+
+        optimized = optimize_onnx(
+            model,
+            simplify_gemm=True,
+            simplify_node_name=True,
+            has_batch_dim=False,
+        )
+        session = ort.InferenceSession(
+            optimized.SerializeToString(), providers=["CPUExecutionProvider"]
+        )
+        overridable = session.get_overridable_initializers()
+
+        assert len(overridable) == 1
+        weight_name = overridable[0].name
+        input_name = session.get_inputs()[0].name
+        sample = np.array([[2.0, -3.0]], dtype=np.float32)
+        override = np.array([[2.0, 1.0], [-1.0, 3.0]], dtype=np.float32)
+        default_output = session.run(None, {input_name: sample})[0]
+        overridden_output = session.run(
+            None,
+            {input_name: sample, weight_name: override},
+        )[0]
+
+        np.testing.assert_allclose(default_output, sample @ default_weight)
+        np.testing.assert_allclose(overridden_output, sample @ override)
 
     def test_remove_dropout_flag(self):
         """Test remove_dropout flag effect."""
