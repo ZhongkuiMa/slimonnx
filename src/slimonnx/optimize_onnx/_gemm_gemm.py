@@ -6,7 +6,12 @@ __all__ = ["_fuse_gemm_gemm"]
 import onnx
 from onnx import NodeProto, TensorProto
 
-from slimonnx.optimize_onnx._utils import _get_gemm_params, _privatize_node_initializer_inputs
+from slimonnx.optimize_onnx._onnx_attrs import get_onnx_attrs
+from slimonnx.optimize_onnx._utils import (
+    _get_gemm_params,
+    _initializer_inputs_ready,
+    _privatize_node_initializer_inputs,
+)
 
 
 def _count_node_connections(gemm_node: NodeProto, nodes: list[NodeProto]) -> tuple[int, int]:
@@ -29,10 +34,31 @@ def _count_node_connections(gemm_node: NodeProto, nodes: list[NodeProto]) -> tup
     return n_pre, n_post
 
 
-def _filter_fusable_gemm_nodes(nodes: list[NodeProto]) -> list[NodeProto]:
-    """Filter Gemm nodes that can be fused (no multiple pre/post connections).
+def _gemm_is_foldable(gemm_node: NodeProto, initializers: dict[str, TensorProto]) -> bool:
+    """Return whether a Gemm is a plain constant affine map ``x @ W + b``.
+
+    Requires constant weight and bias initializers and
+    ``alpha == beta == 1``, ``transA == transB == 0``. Checked before any
+    rewrite so an unsupported Gemm stays unfused instead of failing midway.
+    """
+    if not _initializer_inputs_ready(gemm_node, (1, 2), initializers):
+        return False
+    attrs = get_onnx_attrs(gemm_node, initializers)
+    return bool(
+        attrs["alpha"] == 1 and attrs["beta"] == 1 and attrs["transA"] == 0 and attrs["transB"] == 0
+    )
+
+
+def _filter_fusable_gemm_nodes(
+    nodes: list[NodeProto], initializers: dict[str, TensorProto]
+) -> list[NodeProto]:
+    """Filter Gemm nodes that can be fused.
+
+    A fusable Gemm has no multiple pre/post connections and is foldable.
 
     :param nodes: All nodes in the graph.
+
+    :param initializers: Dictionary of initializers.
 
     :return: List of fusable Gemm nodes
     """
@@ -40,7 +66,7 @@ def _filter_fusable_gemm_nodes(nodes: list[NodeProto]) -> list[NodeProto]:
     fusable_nodes = []
     for gemm_node in gemm_nodes:
         n_pre, n_post = _count_node_connections(gemm_node, nodes)
-        if not (n_pre > 1 or n_post > 1):
+        if not (n_pre > 1 or n_post > 1) and _gemm_is_foldable(gemm_node, initializers):
             fusable_nodes.append(gemm_node)
     return fusable_nodes[::-1]
 
@@ -50,37 +76,36 @@ def _group_adjacent_gemm_nodes(
     initializers: dict[str, TensorProto],
     graph_output_names: set[str] | None = None,
 ) -> list[list[NodeProto]]:
-    """Group adjacent Gemm nodes that can be fused together.
+    """Group chains of fusable Gemm nodes linked producer -> consumer.
 
-    :param gemm_nodes: List of Gemm nodes (in reverse order).
+    A group is a maximal chain ``g0 -> g1 -> ...`` where each ``g{k+1}``
+    reads ``g{k}``'s output as its data input. Nodes merely adjacent in
+    ``gemm_nodes`` but not data-connected are never grouped.
 
-    :param initializers: Dictionary of initializers.
+    :param gemm_nodes: Fusable Gemm nodes (in reverse topological order).
 
-    :return: List of Gemm node groups
+    :param initializers: Dictionary of initializers (unused, kept for the
+        call signature).
+
+    :param graph_output_names: Graph output names; a group whose
+        intermediate output is public is dropped.
+
+    :return: List of Gemm node groups in topological order.
     """
-    chosen_output_names = [node.output[0] for node in gemm_nodes]
+    del initializers
+    producers = {node.output[0] for node in gemm_nodes}
+    consumer_of = {node.input[0]: node for node in gemm_nodes if node.input[0] in producers}
+
     fused_groups = []
-    group_index = 0
-    group = []
-
-    while group_index < len(gemm_nodes):
-        node = gemm_nodes[group_index]
-        group_index += 1
-
-        if node.input[1] not in initializers:
-            raise ValueError(
-                f"Gemm node {node.name} weight input {node.input[1]} not found in initializers."
-            )
-
-        group.append(node)
-        if node.input[0] in chosen_output_names:
+    for head in reversed(gemm_nodes):
+        if head.input[0] in producers:
             continue
-
+        group = [head]
+        while group[-1].output[0] in consumer_of:
+            group.append(consumer_of[group[-1].output[0]])
         if len(group) > 1:
-            fused_groups.append(group[::-1])
-        group = []
+            fused_groups.append(group)
 
-    fused_groups.reverse()
     public_outputs = graph_output_names or set()
     return [
         group
@@ -157,7 +182,7 @@ def _fuse_gemm_gemm(
 ) -> list[NodeProto]:
     """Fuse adjacent Gemm nodes into single Gemm operations."""
     # Filter and group Gemm nodes
-    fusable_gemm_nodes = _filter_fusable_gemm_nodes(nodes)
+    fusable_gemm_nodes = _filter_fusable_gemm_nodes(nodes, initializers)
     fused_groups = _group_adjacent_gemm_nodes(fusable_gemm_nodes, initializers, graph_output_names)
 
     # Build lookup structures

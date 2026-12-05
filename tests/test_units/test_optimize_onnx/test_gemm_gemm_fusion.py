@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 from onnx import helper, numpy_helper
 
+from slimonnx.optimize_onnx import optimize_onnx
 from slimonnx.optimize_onnx._gemm_gemm import (
     _count_node_connections,
     _filter_fusable_gemm_nodes,
@@ -19,6 +20,7 @@ from slimonnx.optimize_onnx._gemm_gemm import (
 # Add parent directory to sys.path for conftest imports
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from _helpers import (
+    assert_models_equivalent,
     create_initializer,
     create_minimal_onnx_model,
     create_tensor_value_info,
@@ -102,7 +104,8 @@ class TestFilterFusableGemmNodes:
             model = create_minimal_onnx_model([gemm1, gemm2], [X], [Z], [W1, B1, W2, B2])
 
         nodes = list(model.graph.node)
-        result = _filter_fusable_gemm_nodes(nodes)
+        initializers = {init.name: init for init in model.graph.initializer}
+        result = _filter_fusable_gemm_nodes(nodes, initializers)
         assert isinstance(result, list)
 
 
@@ -245,3 +248,78 @@ class TestFuseGemmGemm:
             numpy_helper.to_array(initializers["W1"]),
             original_weight,
         )
+
+
+def _gemm_initializers(rng: np.random.Generator, names: tuple[str, ...]) -> list:
+    """Return a 3x3 weight ``W<n>`` and a length-3 bias ``B<n>`` per name."""
+    initializers = []
+    for name in names:
+        initializers.append(
+            create_initializer(f"W{name}", rng.normal(size=(3, 3)).astype(np.float32))
+        )
+        initializers.append(create_initializer(f"B{name}", rng.normal(size=3).astype(np.float32)))
+    return initializers
+
+
+class TestGemmGemmFusionGraphs:
+    """End-to-end Gemm chain fusion on graphs that must not be over-fused."""
+
+    def test_interleaved_independent_chains_fuse_only_along_data_edges(self):
+        """A Gemm between two linked Gemms in node order is not their producer."""
+        rng = np.random.default_rng(0)
+        nodes = [
+            helper.make_node("Gemm", ["X", "W1", "B1"], ["A"], name="g1"),
+            helper.make_node("Gemm", ["U", "W3", "B3"], ["C"], name="g3"),
+            helper.make_node("Gemm", ["A", "W2", "B2"], ["Y"], name="g2"),
+            helper.make_node("Relu", ["C"], ["R"], name="relu"),
+        ]
+        model = create_minimal_onnx_model(
+            nodes,
+            [
+                create_tensor_value_info("X", "float32", [1, 3]),
+                create_tensor_value_info("U", "float32", [1, 3]),
+            ],
+            [
+                create_tensor_value_info("Y", "float32", [1, 3]),
+                create_tensor_value_info("R", "float32", [1, 3]),
+            ],
+            _gemm_initializers(rng, ("1", "2", "3")),
+        )
+        feeds = {
+            "X": rng.normal(size=(1, 3)).astype(np.float32),
+            "U": rng.normal(size=(1, 3)).astype(np.float32),
+        }
+
+        optimized = optimize_onnx(model, fuse_gemm_gemm=True)
+
+        assert [node.op_type for node in optimized.graph.node] == ["Gemm", "Gemm", "Relu"]
+        assert_models_equivalent(model, optimized, feeds, rtol=1e-5, atol=1e-5)
+
+    @pytest.mark.parametrize(
+        ("middle_attrs", "overridable"),
+        [
+            pytest.param({"transB": 1}, (), id="trans_b"),
+            pytest.param({"alpha": 2.0}, (), id="alpha"),
+            pytest.param({}, ("W2",), id="overridable_weight"),
+        ],
+    )
+    def test_non_foldable_gemm_breaks_the_chain(self, middle_attrs, overridable):
+        """A Gemm that is not a constant ``x @ W + b`` is never folded."""
+        rng = np.random.default_rng(1)
+        initializers = _gemm_initializers(rng, ("1", "2", "3"))
+        nodes = [
+            helper.make_node("Gemm", ["X", "W1", "B1"], ["A"]),
+            helper.make_node("Gemm", ["A", "W2", "B2"], ["C"], **middle_attrs),
+            helper.make_node("Gemm", ["C", "W3", "B3"], ["Y"]),
+        ]
+        inputs = [create_tensor_value_info("X", "float32", [1, 3])]
+        inputs += [create_tensor_value_info(name, "float32", [3, 3]) for name in overridable]
+        model = create_minimal_onnx_model(
+            nodes, inputs, [create_tensor_value_info("Y", "float32", [1, 3])], initializers
+        )
+        feeds = {"X": rng.normal(size=(1, 3)).astype(np.float32)}
+
+        optimized = optimize_onnx(model, fuse_gemm_gemm=True)
+
+        assert [node.op_type for node in optimized.graph.node] == ["Gemm", "Gemm", "Gemm"]
+        assert_models_equivalent(model, optimized, feeds, rtol=1e-5, atol=1e-5)
