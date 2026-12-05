@@ -9,7 +9,7 @@ from _helpers import (
     create_minimal_onnx_model,
     create_tensor_value_info,
 )
-from onnx import helper
+from onnx import TensorProto, helper, numpy_helper
 
 from slimonnx.optimize_onnx import optimize_onnx
 
@@ -234,3 +234,43 @@ class TestGemmBNFusion:
         original_out = np.asarray(original_sess.run(None, {"X": test_input})[0])
         optimized_out = np.asarray(optimized_sess.run(None, {"X": test_input})[0])
         np.testing.assert_allclose(original_out, optimized_out, rtol=1e-4, atol=1e-5)
+
+
+class TestBnGemmFusionEligibility:
+    """BN/Gemm pairs outside the fusion formula stay unfused and intact."""
+
+    def test_bn_to_trans_a_gemm_is_left_unfused(self):
+        """With transA=1 the BN channel axis is not the Gemm reduction axis."""
+        rng = np.random.default_rng(0)
+        initializers = [
+            numpy_helper.from_array(rng.uniform(0.5, 2.0, 3).astype(np.float32), "scale"),
+            numpy_helper.from_array(rng.normal(size=3).astype(np.float32), "bn_bias"),
+            numpy_helper.from_array(rng.normal(size=3).astype(np.float32), "mean"),
+            numpy_helper.from_array(rng.uniform(0.5, 2.0, 3).astype(np.float32), "var"),
+            numpy_helper.from_array(rng.normal(size=(3, 2)).astype(np.float32), "W"),
+            numpy_helper.from_array(rng.normal(size=2).astype(np.float32), "B"),
+        ]
+        nodes = [
+            helper.make_node("BatchNormalization", ["X", "scale", "bn_bias", "mean", "var"], ["Z"]),
+            helper.make_node("Gemm", ["Z", "W", "B"], ["Y"], transA=1),
+        ]
+        graph = helper.make_graph(
+            nodes,
+            "bn_gemm_trans_a",
+            [helper.make_tensor_value_info("X", TensorProto.FLOAT, [3, 3])],
+            [helper.make_tensor_value_info("Y", TensorProto.FLOAT, [3, 2])],
+            initializers,
+        )
+        model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)])
+        x = rng.normal(size=(3, 3)).astype(np.float32)
+
+        optimized = optimize_onnx(model, fuse_bn_gemm=True, has_batch_dim=False)
+
+        assert [node.op_type for node in optimized.graph.node] == ["BatchNormalization", "Gemm"]
+        expected = ort.InferenceSession(
+            model.SerializeToString(), providers=["CPUExecutionProvider"]
+        ).run(None, {"X": x})
+        actual = ort.InferenceSession(
+            optimized.SerializeToString(), providers=["CPUExecutionProvider"]
+        ).run(None, {"X": x})
+        np.testing.assert_allclose(actual[0], expected[0], rtol=1e-6, atol=1e-6)

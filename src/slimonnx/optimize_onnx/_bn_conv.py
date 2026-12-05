@@ -18,8 +18,11 @@ from slimonnx.optimize_onnx._utils import (
     _get_batchnorm_params,
     _get_conv_params,
     _get_conv_transpose_params,
+    _get_int_attr,
+    _initializer_inputs_ready,
     _is_only_next_node,
     _make_unique_name,
+    _optional_bias_ready,
     _privatize_node_initializer_inputs,
     compute_batchnorm_fusion_params,
 )
@@ -63,6 +66,39 @@ def _generic_bn_to_op_bias(
             axis=bias_reduce_axes,
         ),
     )
+
+
+def _linear_bn_pair_is_supported(
+    conv_node: NodeProto,
+    bn_node: NodeProto,
+    initializers: dict[str, TensorProto],
+    *,
+    conv_first: bool,
+    check_group: bool,
+) -> bool:
+    """Return whether a Conv/ConvTranspose + BN pair can be folded in place.
+
+    Read-only: a ``False`` result leaves the graph untouched, so the pair
+    stays unfused instead of failing mid-rewrite. Requires constant BN and
+    linear parameters, a 2-D kernel (4-D weight), and a channel layout the
+    weight-axis formulas cover: ``group == 1`` for ConvTranspose, and for
+    BN->Conv (input-channel scaling). ``check_group=False`` is for the
+    depthwise pass, whose matcher already fixes the grouped layout.
+    """
+    if not _initializer_inputs_ready(bn_node, (1, 2, 3, 4), initializers):
+        return False
+    if not _initializer_inputs_ready(conv_node, (1,), initializers):
+        return False
+    if not _optional_bias_ready(conv_node, initializers):
+        return False
+    if len(initializers[conv_node.input[1]].dims) != 4:
+        return False
+    if not check_group:
+        return True
+    group = _get_int_attr(conv_node, "group", 1)
+    if conv_node.op_type == "ConvTranspose":
+        return group == 1
+    return conv_first or group == 1
 
 
 def _can_fuse_bn_conv_transpose(
@@ -206,6 +242,16 @@ def _fuse_conv_bn_generic(
 
         conv_node, bn_node = linear_candidate, bn_candidate
 
+        if not _linear_bn_pair_is_supported(
+            conv_node,
+            bn_node,
+            initializers,
+            conv_first=conv_first,
+            check_group=conv_op_type is not None,
+        ):
+            pre_node = node
+            continue
+
         if can_fuse_pair is not None and not can_fuse_pair(conv_node, bn_node, initializers):
             pre_node = node
             continue
@@ -267,7 +313,7 @@ def _fuse_conv_bn_generic(
             ).astype(target_dtype, copy=False)
 
         new_weight_name = conv_node.input[1]
-        if len(conv_node.input) > 2:
+        if len(conv_node.input) > 2 and conv_node.input[2] != "":
             new_bias_name = conv_node.input[2]
         else:
             used_names = set(initializers) | {

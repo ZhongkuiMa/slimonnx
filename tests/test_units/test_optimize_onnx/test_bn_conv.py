@@ -177,3 +177,130 @@ def test_conv_bn_fusion_preserves_shared_initializer_consumer():
         optimized,
         {"X": np.array([[[[4.0]]]], dtype=np.float32)},
     )
+
+
+def _bn_initializers(channels: int, rng: np.random.Generator) -> list:
+    """Return nontrivial BN parameters named scale/bn_bias/mean/var."""
+    return [
+        create_initializer("scale", rng.uniform(0.5, 2.0, channels).astype(np.float32)),
+        create_initializer("bn_bias", rng.normal(size=channels).astype(np.float32)),
+        create_initializer("mean", rng.normal(size=channels).astype(np.float32)),
+        create_initializer("var", rng.uniform(0.5, 2.0, channels).astype(np.float32)),
+    ]
+
+
+def _make_grouped_conv_bn_model(
+    *,
+    in_channels: int,
+    out_channels: int,
+    group: int,
+    bn_first: bool,
+    conv_inputs: tuple[str, ...] = ("W", "B"),
+    weight_rank: int = 4,
+    overridable: tuple[str, ...] = (),
+) -> tuple:
+    """Build a BN/Conv pair with grouped weights and random parameters."""
+    rng = np.random.default_rng(0)
+    spatial = (6,) * (weight_rank - 2)
+    out_spatial = (4,) * (weight_rank - 2)
+    weight_shape = (out_channels, in_channels // group, *((3,) * (weight_rank - 2)))
+    bn_channels = in_channels if bn_first else out_channels
+    initializers = [
+        create_initializer("W", rng.normal(size=weight_shape).astype(np.float32)),
+        *_bn_initializers(bn_channels, rng),
+    ]
+    if "B" in conv_inputs:
+        initializers.append(
+            create_initializer("B", rng.normal(size=out_channels).astype(np.float32))
+        )
+    bn_in, conv_in = ("X", "Z") if bn_first else ("C", "X")
+    bn_out, conv_out = ("Z", "Y") if bn_first else ("Y", "C")
+    bn = helper.make_node(
+        "BatchNormalization", [bn_in, "scale", "bn_bias", "mean", "var"], [bn_out]
+    )
+    conv = helper.make_node("Conv", [conv_in, *conv_inputs], [conv_out], group=group)
+    nodes = [bn, conv] if bn_first else [conv, bn]
+    inputs = [create_tensor_value_info("X", "float32", [1, in_channels, *spatial])]
+    inputs += [
+        helper.make_tensor_value_info(init.name, init.data_type, list(init.dims))
+        for init in initializers
+        if init.name in overridable
+    ]
+    y = create_tensor_value_info("Y", "float32", [1, out_channels, *out_spatial])
+    model = create_minimal_onnx_model(nodes, inputs, [y], initializers)
+    feeds = {"X": rng.normal(size=(1, in_channels, *spatial)).astype(np.float32)}
+    return model, feeds
+
+
+class TestBnConvFusionEligibility:
+    """Pairs outside the fusion formulas stay unfused and numerically intact."""
+
+    @pytest.mark.parametrize(
+        ("group", "flags", "expected_ops"),
+        [
+            pytest.param(2, {"fuse_bn_conv": True}, ["BatchNormalization", "Conv"], id="grouped"),
+            pytest.param(
+                4,
+                {"fuse_bn_conv": True, "fuse_bn_depthwise_conv": True},
+                ["Conv"],
+                id="depthwise_via_own_pass",
+            ),
+            pytest.param(1, {"fuse_bn_conv": True}, ["Conv"], id="ungrouped"),
+        ],
+    )
+    def test_bn_to_grouped_conv_preserves_outputs(self, group, flags, expected_ops):
+        """BN->Conv scales input channels, which only matches group == 1 weights."""
+        model, feeds = _make_grouped_conv_bn_model(
+            in_channels=4, out_channels=4, group=group, bn_first=True
+        )
+
+        optimized = optimize_onnx(model, **flags)
+
+        assert [node.op_type for node in optimized.graph.node] == expected_ops
+        assert_models_equivalent(model, optimized, feeds, rtol=1e-4, atol=1e-4)
+
+    def test_grouped_conv_to_bn_still_fuses(self):
+        """Conv->BN scales output channels, which is valid for any group."""
+        model, feeds = _make_grouped_conv_bn_model(
+            in_channels=4, out_channels=6, group=2, bn_first=False
+        )
+
+        optimized = optimize_onnx(model, fuse_conv_bn=True)
+
+        assert [node.op_type for node in optimized.graph.node] == ["Conv"]
+        assert_models_equivalent(model, optimized, feeds, rtol=1e-4, atol=1e-4)
+
+    def test_empty_bias_name_is_treated_as_absent(self):
+        """An optional bias spelled ``""`` gets a fresh fused-bias initializer."""
+        model, feeds = _make_grouped_conv_bn_model(
+            in_channels=4, out_channels=5, group=1, bn_first=False, conv_inputs=("W", "")
+        )
+
+        optimized = optimize_onnx(model, fuse_conv_bn=True)
+
+        (conv,) = optimized.graph.node
+        assert conv.input[2] != ""
+        assert_models_equivalent(model, optimized, feeds, rtol=1e-4, atol=1e-4)
+
+    @pytest.mark.parametrize(
+        ("weight_rank", "overridable"),
+        [
+            pytest.param(3, (), id="conv1d"),
+            pytest.param(4, ("scale",), id="overridable_bn_scale"),
+        ],
+    )
+    def test_unsupported_pair_is_left_unfused(self, weight_rank, overridable):
+        """Non-2-D kernels and runtime-overridable parameters skip fusion."""
+        model, feeds = _make_grouped_conv_bn_model(
+            in_channels=4,
+            out_channels=4,
+            group=1,
+            bn_first=False,
+            weight_rank=weight_rank,
+            overridable=overridable,
+        )
+
+        optimized = optimize_onnx(model, fuse_conv_bn=True)
+
+        assert [node.op_type for node in optimized.graph.node] == ["Conv", "BatchNormalization"]
+        assert_models_equivalent(model, optimized, feeds, rtol=1e-5, atol=1e-6)

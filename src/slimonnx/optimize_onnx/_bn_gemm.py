@@ -14,10 +14,32 @@ from onnx import NodeProto, TensorProto
 from slimonnx.optimize_onnx._utils import (
     _get_batchnorm_params,
     _get_gemm_params,
+    _get_int_attr,
+    _initializer_inputs_ready,
     _is_only_next_node,
     _privatize_node_initializer_inputs,
     compute_batchnorm_fusion_params,
 )
+
+
+def _gemm_bn_pair_is_supported(
+    gemm_node: NodeProto,
+    bn_node: NodeProto,
+    initializers: dict[str, TensorProto],
+    reshape_node: NodeProto | None = None,
+) -> bool:
+    """Return whether a Gemm/BN pair can be folded without touching the graph.
+
+    Requires constant Gemm weight and bias, constant BN parameters, a
+    constant Reshape target when a Reshape sits between them, and
+    ``transA == 0`` (the BN channel axis must be the Gemm reduction axis).
+    """
+    return (
+        _initializer_inputs_ready(gemm_node, (1, 2), initializers)
+        and _initializer_inputs_ready(bn_node, (1, 2, 3, 4), initializers)
+        and (reshape_node is None or _initializer_inputs_ready(reshape_node, (1,), initializers))
+        and _get_int_attr(gemm_node, "transA", 0) == 0
+    )
 
 
 def _fuse_gemm_reshape_bn(
@@ -38,6 +60,7 @@ def _fuse_gemm_reshape_bn(
             and pre_node.op_type == "Reshape"
             and _is_only_next_node(pre_pre_node, pre_node, nodes, graph_output_names)
             and _is_only_next_node(pre_node, node, nodes, graph_output_names)
+            and _gemm_bn_pair_is_supported(pre_pre_node, node, initializers, pre_node)
         ):
             new_nodes.pop()
             new_nodes.pop()
@@ -49,7 +72,7 @@ def _fuse_gemm_reshape_bn(
             _privatize_node_initializer_inputs(
                 bn_node, nodes, initializers, graph_output_names or set()
             )
-            alpha, beta, trans_a, trans_b, weight, bias = _get_gemm_params(
+            alpha, beta, _trans_a, trans_b, weight, bias = _get_gemm_params(
                 gemm_node, initializers, remove_initializers=True
             )
             epsilon, scale, bn_param_bias, mean, var = _get_batchnorm_params(
@@ -58,11 +81,6 @@ def _fuse_gemm_reshape_bn(
             reshape_shape = (
                 onnx.numpy_helper.to_array(initializers[reshape_node.input[1]]).astype(int).tolist()
             )
-            if trans_a != 0:
-                raise ValueError(
-                    f"Gemm node {gemm_node.name} has unsupported transA={trans_a}. "
-                    "Only transA=0 is supported for Gemm-Reshape-BN fusion."
-                )
             num_features = bias.shape[0]
             weight = weight.T if trans_b == 1 else weight
 
@@ -141,6 +159,7 @@ def _fuse_bn_reshape_gemm(
             and pre_node.op_type == "Reshape"
             and _is_only_next_node(pre_pre_node, pre_node, nodes, graph_output_names)
             and _is_only_next_node(pre_node, node, nodes, graph_output_names)
+            and _gemm_bn_pair_is_supported(node, pre_pre_node, initializers, pre_node)
         ):
             new_nodes.pop()
             new_nodes.pop()
@@ -151,17 +170,12 @@ def _fuse_bn_reshape_gemm(
             _privatize_node_initializer_inputs(
                 bn_node, nodes, initializers, graph_output_names or set()
             )
-            alpha, beta, trans_a, trans_b, weight, bias = _get_gemm_params(
+            alpha, beta, _trans_a, trans_b, weight, bias = _get_gemm_params(
                 gemm_node, initializers, remove_initializers=True
             )
             epsilon, scale, bn_param_bias, mean, var = _get_batchnorm_params(
                 bn_node, initializers, remove_initializers=True
             )
-            if trans_a != 0:
-                raise ValueError(
-                    f"Gemm node {gemm_node.name} has unsupported transA={trans_a}. "
-                    "Only transA=0 is supported for BN-Reshape-Gemm fusion."
-                )
             weight = weight.T if trans_b == 1 else weight
 
             # Idea (shapes):
@@ -236,6 +250,7 @@ def _fuse_bn_gemm(
             and pre_node is not None
             and pre_node.op_type == "BatchNormalization"
             and _is_only_next_node(pre_node, node, nodes, graph_output_names)
+            and _gemm_bn_pair_is_supported(node, pre_node, initializers)
         ):
             new_nodes.pop()
 
@@ -246,17 +261,12 @@ def _fuse_bn_gemm(
             _privatize_node_initializer_inputs(
                 bn_node, nodes, initializers, graph_output_names or set()
             )
-            alpha, beta, trans_a, trans_b, weight, bias = _get_gemm_params(
+            alpha, beta, _trans_a, trans_b, weight, bias = _get_gemm_params(
                 gemm_node, initializers, remove_initializers=True
             )
             epsilon, scale, bn_param_bias, mean, var = _get_batchnorm_params(
                 bn_node, initializers, remove_initializers=True
             )
-            if trans_a != 0:
-                raise ValueError(
-                    f"Gemm node {gemm_node.name} has unsupported transA={trans_a}. "
-                    "Only transA=0 is supported for BN-Gemm fusion."
-                )
             weight = weight.T if trans_b == 1 else weight
 
             # Idea (shapes):

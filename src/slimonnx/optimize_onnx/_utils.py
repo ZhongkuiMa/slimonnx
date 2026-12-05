@@ -106,6 +106,35 @@ def _is_only_next_node(
     return has_single_consumer(pre_node, cur_node, nodes, graph_output_names)
 
 
+def _initializer_inputs_ready(
+    node: NodeProto,
+    indices: tuple[int, ...],
+    initializers: dict[str, TensorProto],
+) -> bool:
+    """Return whether every listed input slot names a constant initializer.
+
+    Graph inputs that override an initializer are excluded from
+    ``initializers`` by the caller, so they count as not ready.
+    """
+    return all(
+        i < len(node.input) and node.input[i] != "" and node.input[i] in initializers
+        for i in indices
+    )
+
+
+def _optional_bias_ready(node: NodeProto, initializers: dict[str, TensorProto]) -> bool:
+    """Return whether input slot 2 is absent or a constant initializer."""
+    return len(node.input) < 3 or node.input[2] == "" or node.input[2] in initializers
+
+
+def _get_int_attr(node: NodeProto, name: str, default: int) -> int:
+    """Return an INT attribute of ``node``, or ``default`` when absent."""
+    for attr in node.attribute:
+        if attr.name == name:
+            return int(attr.i)
+    return default
+
+
 def _get_batchnorm_params(
     node: NodeProto,
     initializers: dict[str, TensorProto],
@@ -202,7 +231,7 @@ def _get_conv_params(
     if remove_initializers:
         del initializers[node.input[1]]
 
-    if len(node.input) == 2:  # No bias
+    if len(node.input) < 3 or node.input[2] == "":  # No bias
         bias = np.zeros(weight.shape[0], dtype=weight.dtype)
     else:
         bias = onnx.numpy_helper.to_array(initializers[node.input[2]])
@@ -247,7 +276,7 @@ def _get_conv_transpose_params(
     if remove_initializers:
         del initializers[node.input[1]]
 
-    if len(node.input) == 2:  # No bias
+    if len(node.input) < 3 or node.input[2] == "":  # No bias
         bias = np.zeros(weight.shape[1], dtype=weight.dtype)
     else:
         bias = onnx.numpy_helper.to_array(initializers[node.input[2]])

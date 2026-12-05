@@ -11,6 +11,7 @@ from slimonnx.optimize_onnx._constants import TRANSPOSE_CHW_TO_CWH
 from slimonnx.optimize_onnx._onnx_attrs import get_onnx_attrs
 from slimonnx.optimize_onnx._utils import (
     _get_batchnorm_params,
+    _initializer_inputs_ready,
     _is_only_next_node,
     _make_unique_name,
     _privatize_node_initializer_inputs,
@@ -31,22 +32,20 @@ def _used_value_names(
     )
 
 
-def _validate_transpose_perm(tp_node: NodeProto, initializers: dict[str, TensorProto]) -> None:
-    """Validate that transpose node has expected permutation.
+def _is_supported_transpose_perm(tp_node: NodeProto, initializers: dict[str, TensorProto]) -> bool:
+    """Return whether a Transpose swaps the last two axes of a rank-3 tensor.
+
+    Checked before any rewrite, so another permutation leaves the
+    Transpose-BN-Transpose triple unfused instead of aborting the pass.
 
     :param tp_node: Transpose node.
 
     :param initializers: Dictionary of initializers.
 
-    :raises ValueError: If permutation is invalid.
-
+    :return: ``True`` iff ``perm == TRANSPOSE_CHW_TO_CWH``.
     """
     perm = get_onnx_attrs(tp_node, initializers)["perm"]
-    if tuple(perm) != TRANSPOSE_CHW_TO_CWH:
-        raise ValueError(
-            f"Transpose node {tp_node.name} has unsupported perm={perm}. "
-            f"Expected {TRANSPOSE_CHW_TO_CWH}."
-        )
+    return perm is not None and tuple(perm) == TRANSPOSE_CHW_TO_CWH
 
 
 def _can_fuse_to_gemm(input_name: str, input_nodes: list | None, data_shapes: dict | None) -> bool:
@@ -204,13 +203,13 @@ def _fuse_transpose_batchnorm_transpose(
             and pre_node.op_type == "BatchNormalization"
             and _is_only_next_node(pre_pre_node, pre_node, nodes, graph_output_names)
             and _is_only_next_node(pre_node, node, nodes, graph_output_names)
+            and _is_supported_transpose_perm(pre_pre_node, initializers)
+            and _is_supported_transpose_perm(node, initializers)
+            and _initializer_inputs_ready(pre_node, (1, 2, 3, 4), initializers)
         ):
             new_nodes.pop()
             new_nodes.pop()
             tp_node1, bn_node, tp_node2 = pre_pre_node, pre_node, node
-
-            _validate_transpose_perm(tp_node1, initializers)
-            _validate_transpose_perm(tp_node2, initializers)
 
             protected_names = graph_output_names or set()
             _privatize_node_initializer_inputs(

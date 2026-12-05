@@ -10,33 +10,34 @@ import numpy as np
 import pytest
 from onnx import helper, numpy_helper
 
+from slimonnx.optimize_onnx import optimize_onnx
 from slimonnx.optimize_onnx._bn_transpose import (
     _can_fuse_to_gemm,
     _create_gemm_fusion,
     _create_matmul_add_fusion,
     _fuse_transpose_batchnorm_transpose,
-    _validate_transpose_perm,
+    _is_supported_transpose_perm,
 )
 
 # Add parent directory to sys.path for conftest imports
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from _helpers import (
+    assert_models_equivalent,
     create_initializer,
     create_minimal_onnx_model,
     create_tensor_value_info,
 )
 
 
-class TestValidateTransposePerm:
-    """Test _validate_transpose_perm function."""
+class TestIsSupportedTransposePerm:
+    """Test _is_supported_transpose_perm function."""
 
     def test_valid_perm(self):
-        """Test validation of valid transpose permutation."""
+        """The last-two-axes swap of a rank-3 tensor is supported."""
         tp_node = helper.make_node("Transpose", inputs=["X"], outputs=["Y"], perm=[0, 2, 1])
         initializers: dict[str, Any] = {}
 
-        # Should not raise
-        _validate_transpose_perm(tp_node, initializers)
+        assert _is_supported_transpose_perm(tp_node, initializers) is True
 
     @pytest.mark.parametrize(
         "perm",
@@ -46,14 +47,12 @@ class TestValidateTransposePerm:
             pytest.param([0, 2, 1, 3], id="matching_extension"),
         ],
     )
-    def test_invalid_perm_raises(self, perm):
-        """Test that invalid transpose perm raises ValueError."""
+    def test_other_perm_is_unsupported(self, perm):
+        """Any other permutation is reported unsupported without raising."""
         tp_node = helper.make_node("Transpose", inputs=["X"], outputs=["Y"], perm=perm)
         initializers: dict[str, Any] = {}
 
-        # Should raise ValueError for unsupported perm
-        with pytest.raises(ValueError, match="unsupported"):
-            _validate_transpose_perm(tp_node, initializers)
+        assert _is_supported_transpose_perm(tp_node, initializers) is False
 
 
 class TestCanFuseToGemm:
@@ -400,3 +399,41 @@ class TestFuseTransposeBatchnormTranspose:
             np.array([2.0, 3.0], dtype=np.float32),
         )
         assert result[0].input[1] != "bn_scale"
+
+
+class TestTransposeBnTransposeEligibility:
+    """Unsupported Transpose-BN-Transpose triples stay unfused."""
+
+    def test_nchw_round_trip_is_left_unfused(self):
+        """A rank-4 NHWC<->NCHW round trip is not the rank-3 swap the fusion encodes."""
+        rng = np.random.default_rng(0)
+        channels = 3
+        initializers = [
+            create_initializer("scale", rng.uniform(0.5, 2.0, channels).astype(np.float32)),
+            create_initializer("bn_bias", rng.normal(size=channels).astype(np.float32)),
+            create_initializer("mean", rng.normal(size=channels).astype(np.float32)),
+            create_initializer("var", rng.uniform(0.5, 2.0, channels).astype(np.float32)),
+        ]
+        nodes = [
+            helper.make_node("Transpose", ["X"], ["T1"], perm=[0, 3, 1, 2]),
+            helper.make_node(
+                "BatchNormalization", ["T1", "scale", "bn_bias", "mean", "var"], ["Z"]
+            ),
+            helper.make_node("Transpose", ["Z"], ["Y"], perm=[0, 2, 3, 1]),
+        ]
+        model = create_minimal_onnx_model(
+            nodes,
+            [create_tensor_value_info("X", "float32", [1, 2, 2, channels])],
+            [create_tensor_value_info("Y", "float32", [1, 2, 2, channels])],
+            initializers,
+        )
+        feeds = {"X": rng.normal(size=(1, 2, 2, channels)).astype(np.float32)}
+
+        optimized = optimize_onnx(model, fuse_transpose_bn_transpose=True)
+
+        assert [node.op_type for node in optimized.graph.node] == [
+            "Transpose",
+            "BatchNormalization",
+            "Transpose",
+        ]
+        assert_models_equivalent(model, optimized, feeds)
