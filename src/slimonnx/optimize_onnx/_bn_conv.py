@@ -80,10 +80,14 @@ def _linear_bn_pair_is_supported(
 
     Read-only: a ``False`` result leaves the graph untouched, so the pair
     stays unfused instead of failing mid-rewrite. Requires constant BN and
-    linear parameters, a 2-D kernel (4-D weight), and a channel layout the
-    weight-axis formulas cover: ``group == 1`` for ConvTranspose, and for
-    BN->Conv (input-channel scaling). ``check_group=False`` is for the
-    depthwise pass, whose matcher already fixes the grouped layout.
+    linear parameters and a channel layout the fold covers:
+
+    - Conv: any spatial rank and group; for BN->Conv the BN length must be
+      ``group * in_C/group`` and ``out_C`` divisible by ``group``.
+    - ConvTranspose: 2-D kernel (4-D weight) and ``group == 1``.
+
+    ``check_group=False`` is for the depthwise pass, whose matcher already
+    fixes the grouped layout.
     """
     if not _initializer_inputs_ready(bn_node, (1, 2, 3, 4), initializers):
         return False
@@ -91,14 +95,49 @@ def _linear_bn_pair_is_supported(
         return False
     if not _optional_bias_ready(conv_node, initializers):
         return False
-    if len(initializers[conv_node.input[1]].dims) != 4:
-        return False
-    if not check_group:
-        return True
+    weight_dims = [int(d) for d in initializers[conv_node.input[1]].dims]
     group = _get_int_attr(conv_node, "group", 1)
     if conv_node.op_type == "ConvTranspose":
-        return group == 1
-    return conv_first or group == 1
+        return len(weight_dims) == 4 and (group == 1 or not check_group)
+    if len(weight_dims) < 3:
+        return False
+    if not check_group or conv_first:
+        return True
+    bn_channels = int(initializers[bn_node.input[1]].dims[0])
+    return group > 0 and weight_dims[0] % group == 0 and bn_channels == group * weight_dims[1]
+
+
+def _fold_bn_into_conv(
+    weight: np.ndarray,
+    bias: np.ndarray,
+    bn_weight: np.ndarray,
+    bn_bias: np.ndarray,
+    *,
+    group: int,
+    conv_first: bool,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Fold a per-channel affine BN into an N-d, possibly grouped, Conv.
+
+    Conv->BN scales output channels: ``W' = W * a[o]``, ``b' = b * a + c``.
+    BN->Conv scales input channels. Weight is ``(O, C/g, *k)``; output ``o``
+    lies in group ``G = o // (O/g)`` and reads input channel ``G*(C/g) + j``
+    through ``W[o, j]``, so the length-C BN vectors are gathered into an
+    ``(O, C/g)`` table: ``W'[o, j] = W[o, j] * a[G*(C/g)+j]`` and
+    ``b'[o] = b[o] + sum_{j,k} W[o, j, k] * c[G*(C/g)+j]``. The bias form
+    assumes no zero padding (callers skip padded BN->Conv).
+
+    :return: ``(new_weight, new_bias)``.
+    """
+    spatial = (1,) * (weight.ndim - 2)
+    if conv_first:
+        return weight * bn_weight.reshape(-1, 1, *spatial), bias * bn_weight + bn_bias
+    out_channels, in_per_group = weight.shape[:2]
+    out_group = np.arange(out_channels) // (out_channels // group)
+    index = out_group[:, None] * in_per_group + np.arange(in_per_group)[None, :]
+    scale = bn_weight[index].reshape(out_channels, in_per_group, *spatial)
+    shift = bn_bias[index].reshape(out_channels, in_per_group, *spatial)
+    new_bias = bias + np.sum(weight * shift, axis=tuple(range(1, weight.ndim)))
+    return weight * scale, new_bias
 
 
 def _can_fuse_bn_conv_transpose(
@@ -287,14 +326,20 @@ def _fuse_conv_bn_generic(
             bn_node, initializers, remove_initializers=True
         )
         # Commit: third arg controls remove_initializers; True = pop on read.
-        weight, bias, _attrs = get_linear_params(conv_node, initializers, True)  # noqa: FBT003
+        weight, bias, attrs = get_linear_params(conv_node, initializers, True)  # noqa: FBT003
 
         target_dtype = weight.dtype
         bn_weight, bn_bias = compute_batchnorm_fusion_params(
             epsilon, scale, bn_param_bias, mean, var, target_dtype
         )
 
-        if conv_first:
+        if conv_op_type == "Conv":
+            folded_weight, folded_bias = _fold_bn_into_conv(
+                weight, bias, bn_weight, bn_bias, group=attrs["group"], conv_first=conv_first
+            )
+            new_weight = folded_weight.astype(target_dtype, copy=False)
+            new_bias = folded_bias.astype(target_dtype, copy=False)
+        elif conv_first:
             new_weight = (weight * bn_weight.reshape(weight_axis_op_to_bn)).astype(
                 target_dtype, copy=False
             )

@@ -238,7 +238,7 @@ class TestBnConvFusionEligibility:
     @pytest.mark.parametrize(
         ("group", "flags", "expected_ops"),
         [
-            pytest.param(2, {"fuse_bn_conv": True}, ["BatchNormalization", "Conv"], id="grouped"),
+            pytest.param(2, {"fuse_bn_conv": True}, ["Conv"], id="grouped"),
             pytest.param(
                 4,
                 {"fuse_bn_conv": True, "fuse_bn_depthwise_conv": True},
@@ -249,7 +249,7 @@ class TestBnConvFusionEligibility:
         ],
     )
     def test_bn_to_grouped_conv_preserves_outputs(self, group, flags, expected_ops):
-        """BN->Conv scales input channels, which only matches group == 1 weights."""
+        """BN->Conv scales input channels per group; the fold must gather them."""
         model, feeds = _make_grouped_conv_bn_model(
             in_channels=4, out_channels=4, group=group, bn_first=True
         )
@@ -285,12 +285,11 @@ class TestBnConvFusionEligibility:
     @pytest.mark.parametrize(
         ("weight_rank", "overridable"),
         [
-            pytest.param(3, (), id="conv1d"),
             pytest.param(4, ("scale",), id="overridable_bn_scale"),
         ],
     )
     def test_unsupported_pair_is_left_unfused(self, weight_rank, overridable):
-        """Non-2-D kernels and runtime-overridable parameters skip fusion."""
+        """Runtime-overridable parameters skip fusion."""
         model, feeds = _make_grouped_conv_bn_model(
             in_channels=4,
             out_channels=4,
@@ -304,3 +303,33 @@ class TestBnConvFusionEligibility:
 
         assert [node.op_type for node in optimized.graph.node] == ["Conv", "BatchNormalization"]
         assert_models_equivalent(model, optimized, feeds, rtol=1e-5, atol=1e-6)
+
+    @pytest.mark.parametrize(
+        ("in_channels", "out_channels", "group", "weight_rank", "bn_first", "conv_inputs"),
+        [
+            pytest.param(8, 12, 4, 4, True, ("W", "B"), id="bn_conv2d_g4"),
+            pytest.param(4, 6, 2, 4, True, ("W",), id="bn_conv2d_g2_no_bias"),
+            pytest.param(4, 5, 1, 3, True, ("W", "B"), id="bn_conv1d"),
+            pytest.param(4, 6, 2, 3, True, ("W", "B"), id="bn_conv1d_g2"),
+            pytest.param(2, 3, 1, 5, True, ("W", "B"), id="bn_conv3d"),
+            pytest.param(4, 5, 1, 3, False, ("W", "B"), id="conv1d_bn"),
+            pytest.param(4, 6, 2, 5, False, ("W", "B"), id="conv3d_g2_bn"),
+        ],
+    )
+    def test_nd_grouped_fold_matches_runtime(
+        self, in_channels, out_channels, group, weight_rank, bn_first, conv_inputs
+    ):
+        """Conv1d/2d/3d, grouped or not, fold BN in either direction exactly."""
+        model, feeds = _make_grouped_conv_bn_model(
+            in_channels=in_channels,
+            out_channels=out_channels,
+            group=group,
+            bn_first=bn_first,
+            conv_inputs=conv_inputs,
+            weight_rank=weight_rank,
+        )
+
+        optimized = optimize_onnx(model, **{"fuse_bn_conv" if bn_first else "fuse_conv_bn": True})
+
+        assert [node.op_type for node in optimized.graph.node] == ["Conv"]
+        assert_models_equivalent(model, optimized, feeds, rtol=1e-4, atol=1e-4)

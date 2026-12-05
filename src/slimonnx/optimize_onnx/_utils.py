@@ -206,8 +206,8 @@ def _get_conv_params(
 ) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:
     """Extract Conv parameters and the resolved attribute map.
 
-    Supports both regular convolutions (group=1) and grouped / depthwise
-    convolutions (group > 1). Missing bias is materialised as a zero
+    Supports any spatial rank (Conv1d/2d/3d) and both regular (group=1) and
+    grouped / depthwise convolutions (group > 1). Missing bias is materialised as a zero
     vector matched to ``weight.shape[0]`` so callers always see a real
     array.
 
@@ -224,8 +224,8 @@ def _get_conv_params(
     attrs = get_onnx_attrs(node, initializers)
     kernel_size = attrs["kernel_shape"]
 
-    if len(kernel_size) != 2:
-        raise NotImplementedError(f"Unsupported kernel_size={kernel_size} for Conv/ConvTranspose.")
+    if len(kernel_size) < 1:
+        raise NotImplementedError(f"Unsupported kernel_size={kernel_size} for Conv.")
 
     weight = onnx.numpy_helper.to_array(initializers[node.input[1]])
     if remove_initializers:
