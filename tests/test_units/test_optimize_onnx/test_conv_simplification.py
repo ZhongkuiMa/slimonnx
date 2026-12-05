@@ -8,13 +8,13 @@ from pathlib import Path
 import numpy as np
 import onnx
 import pytest
-from onnx import helper
+from onnx import TensorProto, helper
 
+from slimonnx.optimize_onnx import optimize_onnx
 from slimonnx.optimize_onnx._conv import (
     _can_simplify_conv,
     _create_flatten_gemm_nodes,
     _simplify_conv_to_flatten_gemm,
-    _validate_conv_simplification,
 )
 
 # Add parent directory to sys.path for conftest imports
@@ -22,9 +22,8 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from typing import Any
 
 from _helpers import (
+    assert_models_equivalent,
     create_initializer,
-    create_minimal_onnx_model,
-    create_tensor_value_info,
 )
 
 
@@ -74,172 +73,6 @@ class TestCanSimplifyConv:
             assert result, f"Expected truthy result for override {override}"
         else:
             assert not result, f"Expected falsy result for override {override}"
-
-
-class TestValidateConvSimplification:
-    """Test _validate_conv_simplification function."""
-
-    def test_accepts_valid_simplification(self):
-        """Test validation of valid conv simplification."""
-        X = create_tensor_value_info("X", "float32", [1, 3, 4, 4])
-        Z = create_tensor_value_info("Z", "float32", [1, 4])
-
-        conv_w = np.random.randn(2, 3, 3, 3).astype(np.float32)
-        initializers_list = [create_initializer("W", conv_w)]
-
-        # Create three nodes: Conv -> Conv -> Flatten
-        conv1 = helper.make_node("Conv", inputs=["X", "W"], outputs=["C1"])
-        conv2 = helper.make_node("Conv", inputs=["C1", "W"], outputs=["C2"])
-        flatten = helper.make_node("Flatten", inputs=["C2"], outputs=["Y"])
-
-        model = create_minimal_onnx_model([conv1, conv2, flatten], [X], [Z], initializers_list)
-        nodes = list(model.graph.node)
-
-        # Should not raise
-        _validate_conv_simplification(nodes[0], nodes[1], nodes[2], nodes)
-
-    def test_no_predecessor_raises(self):
-        """Test that no predecessor raises ValueError."""
-        X = create_tensor_value_info("X", "float32", [1, 3, 4, 4])
-        Y = create_tensor_value_info("Y", "float32", [1, 2, 2, 2])
-
-        conv_w = np.random.randn(2, 3, 3, 3).astype(np.float32)
-        initializers_list = [create_initializer("W", conv_w)]
-
-        conv1 = helper.make_node("Conv", inputs=["X", "W"], outputs=["Y"])
-
-        model = create_minimal_onnx_model([conv1], [X], [Y], initializers_list)
-        nodes = list(model.graph.node)
-
-        # Should raise: pre_pre_node is None
-        with pytest.raises(ValueError, match="no predecessor"):
-            _validate_conv_simplification(None, nodes[0], nodes[0], nodes)
-
-
-class TestSimplifyConvToFlattenGemm:
-    """Test _simplify_conv_to_flatten_gemm function."""
-
-    def test_simplify_simple_case(self):
-        """Test simplifying conv to flatten+gemm."""
-        X = create_tensor_value_info("X", "float32", [1, 3, 1, 1])
-        Y = create_tensor_value_info("Y", "float32", [1, 2])
-
-        conv_w = np.random.randn(2, 3, 1, 1).astype(np.float32)
-        gemm_w = np.random.randn(3, 2).astype(np.float32)
-        gemm_b = np.zeros(2, dtype=np.float32)
-
-        initializers_list = [
-            create_initializer("W1", conv_w),
-            create_initializer("W2", gemm_w),
-            create_initializer("B", gemm_b),
-        ]
-
-        # Conv(1x1) -> Gemm
-        conv = helper.make_node("Conv", inputs=["X", "W1"], outputs=["C"])
-        gemm = helper.make_node("Gemm", inputs=["C", "W2", "B"], outputs=["Y"])
-
-        model = create_minimal_onnx_model([conv, gemm], [X], [Y], initializers_list)
-        nodes = list(model.graph.node)
-        initializers_dict = {init.name: init for init in model.graph.initializer}
-        data_shapes = {"X": [1, 3, 1, 1], "C": [1, 2], "Y": [1, 2]}
-
-        result = _simplify_conv_to_flatten_gemm(nodes, initializers_dict, data_shapes)  # type: ignore[arg-type]  # dict invariance
-
-        # Should process nodes
-        assert len(result) >= 0
-
-    def test_no_simplification_without_gemm(self):
-        """Test that conv without following gemm is not simplified."""
-        X = create_tensor_value_info("X", "float32", [1, 3, 1, 1])
-        Y = create_tensor_value_info("Y", "float32", [1, 2])
-
-        conv_w = np.random.randn(2, 3, 1, 1).astype(np.float32)
-        initializers_list = [create_initializer("W1", conv_w)]
-
-        conv = helper.make_node("Conv", inputs=["X", "W1"], outputs=["Y"])
-        relu = helper.make_node("Relu", inputs=["Y"], outputs=["Y2"])
-
-        model = create_minimal_onnx_model([conv, relu], [X], [Y], initializers_list)
-        nodes = list(model.graph.node)
-        initializers_dict = {init.name: init for init in model.graph.initializer}
-        data_shapes = {"X": [1, 3, 1, 1], "Y": [1, 2]}
-
-        result = _simplify_conv_to_flatten_gemm(nodes, initializers_dict, data_shapes)  # type: ignore[arg-type]  # dict invariance
-
-        # Should preserve original structure
-        assert len(result) == len(nodes)
-
-    def test_preserves_non_conv_nodes(self):
-        """Test that non-conv nodes are preserved."""
-        X = create_tensor_value_info("X", "float32", [1, 3, 4, 4])
-        Y = create_tensor_value_info("Y", "float32", [1, 3, 4, 4])
-
-        identity = helper.make_node("Identity", inputs=["X"], outputs=["Y"])
-
-        model = create_minimal_onnx_model([identity], [X], [Y])
-        nodes = list(model.graph.node)
-        initializers_dict: dict[str, Any] = {}
-        data_shapes = {"X": [1, 3, 4, 4], "Y": [1, 3, 4, 4]}
-
-        result = _simplify_conv_to_flatten_gemm(nodes, initializers_dict, data_shapes)  # type: ignore[arg-type]  # dict invariance
-
-        # Should preserve Identity node
-        assert len(result) == 1
-        assert result[0].op_type == "Identity"
-
-    def test_preserves_non_gemm_followers(self):
-        """Test conv-gemm pattern with non-Gemm follower."""
-        X = create_tensor_value_info("X", "float32", [1, 3, 1, 1])
-        Y = create_tensor_value_info("Y", "float32", [1, 2])
-
-        conv_w = np.random.randn(2, 3, 1, 1).astype(np.float32)
-        initializers_list = [create_initializer("W1", conv_w)]
-
-        # Conv followed by Relu (not Gemm)
-        conv = helper.make_node("Conv", inputs=["X", "W1"], outputs=["C"])
-        relu = helper.make_node("Relu", inputs=["C"], outputs=["Y"])
-
-        model = create_minimal_onnx_model([conv, relu], [X], [Y], initializers_list)
-        nodes = list(model.graph.node)
-        initializers_dict = {init.name: init for init in model.graph.initializer}
-        data_shapes = {"X": [1, 3, 1, 1], "C": [1, 2], "Y": [1, 2]}
-
-        result = _simplify_conv_to_flatten_gemm(nodes, initializers_dict, data_shapes)  # type: ignore[arg-type]  # dict invariance
-
-        # Should preserve both nodes (pattern not matched)
-        assert len(result) == len(nodes)
-
-    def test_applies_with_intermediate_conv(self):
-        """Test simplification with intermediate conv (no chaining)."""
-        X = create_tensor_value_info("X", "float32", [1, 3, 1, 1])
-        Y = create_tensor_value_info("Y", "float32", [1, 2])
-
-        conv_w = np.random.randn(2, 3, 1, 1).astype(np.float32)
-        gemm_w = np.random.randn(2, 2).astype(np.float32)
-        gemm_b = np.zeros(2, dtype=np.float32)
-
-        initializers_list = [
-            create_initializer("W", conv_w),
-            create_initializer("GW", gemm_w),
-            create_initializer("GB", gemm_b),
-        ]
-
-        conv = helper.make_node("Conv", inputs=["X", "W"], outputs=["C"])
-        gemm = helper.make_node("Gemm", inputs=["C", "GW", "GB"], outputs=["Y"])
-
-        model = create_minimal_onnx_model([conv, gemm], [X], [Y], initializers_list)
-        nodes = list(model.graph.node)
-        initializers_dict = {init.name: init for init in model.graph.initializer}
-        data_shapes = {
-            "X": [1, 3, 1, 1],
-            "C": [1, 2],
-            "Y": [1, 2],
-        }
-
-        result = _simplify_conv_to_flatten_gemm(nodes, initializers_dict, data_shapes)  # type: ignore[arg-type]  # dict invariance
-
-        # Should process pattern
-        assert len(result) >= 0
 
 
 class TestCreateFlattenGemmNodes:
@@ -310,7 +143,7 @@ def test_conv_simplification_preserves_observable_weight():
         {"W1"},
     )
 
-    assert [node.op_type for node in result] == ["Conv", "Flatten", "Gemm", "Relu"]
+    assert [node.op_type for node in result] == ["Conv", "Flatten", "Gemm", "Reshape", "Relu"]
     gemm = result[2]
     assert gemm.input[1] != "W1"
     np.testing.assert_array_equal(
@@ -320,126 +153,122 @@ def test_conv_simplification_preserves_observable_weight():
     assert onnx.numpy_helper.to_array(initializers[gemm.input[1]]).shape == (12, 2)
 
 
-class TestValidateConvSimplificationMultipleSuccessors:
-    """Test _validate_conv_simplification with multiple successors."""
-
-    def test_raises_on_pre_pre_branching(self):
-        """Test error when pre_pre_node has multiple successors."""
-        X = create_tensor_value_info("X", "float32", [1, 3, 1, 1])
-        Y = create_tensor_value_info("Y", "float32", [1, 2, 1, 1])
-        _Z = create_tensor_value_info("Z", "float32", [1, 2, 1, 1])
-
-        conv_w = np.random.randn(2, 3, 1, 1).astype(np.float32)
-        initializers_list = [create_initializer("W", conv_w)]
-
-        # Create graph: Conv -> Conv, and Conv -> Relu (branching from first conv)
-        conv1 = helper.make_node("Conv", inputs=["X", "W"], outputs=["C1"], name="conv1")
-        conv2 = helper.make_node("Conv", inputs=["C1", "W"], outputs=["Y"], name="conv2")
-        relu = helper.make_node("Relu", inputs=["C1"], outputs=["Z"], name="relu1")
-
-        model = create_minimal_onnx_model([conv1, conv2, relu], [X], [Y], initializers_list)
-        nodes = list(model.graph.node)
-
-        # pre_pre_node = conv1, pre_node = conv2, node = relu
-        # conv1 has multiple successors (conv2 and relu)
-        with pytest.raises(ValueError, match="multiple successors"):
-            _validate_conv_simplification(nodes[0], nodes[1], nodes[2], nodes)
-
-    def test_raises_on_pre_branching(self):
-        """Test error when pre_node has multiple successors."""
-        X = create_tensor_value_info("X", "float32", [1, 3, 1, 1])
-        Y = create_tensor_value_info("Y", "float32", [1, 2, 1, 1])
-        _Z = create_tensor_value_info("Z", "float32", [1, 2, 1, 1])
-
-        conv_w = np.random.randn(2, 3, 1, 1).astype(np.float32)
-        initializers_list = [create_initializer("W", conv_w)]
-
-        # Create graph where second conv has multiple successors
-        conv1 = helper.make_node("Conv", inputs=["X", "W"], outputs=["C1"], name="conv1")
-        conv2 = helper.make_node("Conv", inputs=["C1", "W"], outputs=["C2"], name="conv2")
-        relu = helper.make_node("Relu", inputs=["C2"], outputs=["Y"], name="relu1")
-        identity = helper.make_node("Identity", inputs=["C2"], outputs=["Z"], name="id1")
-
-        model = create_minimal_onnx_model(
-            [conv1, conv2, relu, identity], [X], [Y], initializers_list
-        )
-        nodes = list(model.graph.node)
-
-        # pre_pre_node = conv1, pre_node = conv2, node = relu
-        # conv2 has multiple successors (relu and identity)
-        with pytest.raises(ValueError, match="multiple successors"):
-            _validate_conv_simplification(nodes[0], nodes[1], nodes[2], nodes)
+def _conv_gemm_model(nodes, x_shape, out_shapes, initializers, input_names=("X",)):
+    """Build an opset-17 model with float inputs ``input_names`` and named outputs."""
+    graph = helper.make_graph(
+        nodes,
+        "conv_gemm",
+        [helper.make_tensor_value_info(name, TensorProto.FLOAT, x_shape) for name in input_names],
+        [
+            helper.make_tensor_value_info(name, TensorProto.FLOAT, shape)
+            for name, shape in out_shapes.items()
+        ],
+        [onnx.numpy_helper.from_array(value, name) for name, value in initializers.items()],
+    )
+    model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)])
+    model.ir_version = 8
+    return model
 
 
-class TestSimplifyConvEdgeCases:
-    """Test edge cases in Conv simplification."""
+class TestConvToFlattenGemmRuntime:
+    """The rewrite preserves runtime outputs, or leaves the graph unchanged."""
 
-    def test_unsupported_weight_dimension(self):
-        """Test error with unsupported weight dimension."""
-        X = create_tensor_value_info("X", "float32", [1, 3, 4, 4])
-        Y = create_tensor_value_info("Y", "float32", [1, 2])
+    rng = np.random.default_rng(0)
 
-        # 3D weight (not 4D) - use proper 4D for conv but then test with 3D shape
-        conv_w_4d = np.random.randn(2, 3, 3, 3).astype(np.float32)
-        conv_w_3d = np.random.randn(2, 3, 3).astype(np.float32)
-        initializers_list = [
-            create_initializer("W1", conv_w_4d),
-            create_initializer("W2", conv_w_3d),
+    def _weights(self, *shape):
+        return self.rng.normal(size=shape).astype(np.float32)
+
+    def _check(self, model, expected_ops, feeds):
+        optimized = optimize_onnx(model, simplify_conv_to_flatten_gemm=True, has_batch_dim=False)
+        assert [node.op_type for node in optimized.graph.node] == expected_ops
+        assert_models_equivalent(model, optimized, feeds, rtol=1e-5, atol=1e-5)
+
+    def test_unnamed_conv_keeps_rank_for_non_flatten_consumer(self):
+        """Gemm's [N, O] output is reshaped back to [N, O, 1, 1] before Relu."""
+        nodes = [
+            helper.make_node("Conv", ["X", "W"], ["C"]),
+            helper.make_node("Relu", ["C"], ["Y"]),
         ]
+        model = _conv_gemm_model(
+            nodes, [2, 3, 2, 2], {"Y": [2, 5, 1, 1]}, {"W": self._weights(5, 3, 2, 2)}
+        )
+        feeds = {"X": self._weights(2, 3, 2, 2)}
+        self._check(model, ["Flatten", "Gemm", "Reshape", "Relu"], feeds)
 
-        # First conv is valid 4D, second conv uses invalid 3D weight
-        conv1 = helper.make_node("Conv", inputs=["X", "W1"], outputs=["C1"], name="conv1")
-        conv2 = helper.make_node("Conv", inputs=["C1", "W2"], outputs=["Y"], name="conv2")
+    def test_flatten_consumer_needs_no_reshape(self):
+        nodes = [
+            helper.make_node("Conv", ["X", "W", "B"], ["C"]),
+            helper.make_node("Flatten", ["C"], ["Y"]),
+        ]
+        model = _conv_gemm_model(
+            nodes,
+            [1, 3, 2, 2],
+            {"Y": [1, 5]},
+            {"W": self._weights(5, 3, 2, 2), "B": self._weights(5)},
+        )
+        self._check(model, ["Flatten", "Gemm", "Flatten"], {"X": self._weights(1, 3, 2, 2)})
 
-        model = create_minimal_onnx_model([conv1, conv2], [X], [Y], initializers_list)
-        nodes = list(model.graph.node)
-        initializers_dict = {init.name: init for init in model.graph.initializer}
-        data_shapes = {"X": [1, 3, 4, 4], "C1": [1, 2, 2, 2], "Y": [1, 2]}
+    def test_uses_own_input_shape_after_pad(self):
+        """Eligibility reads the Conv's own input, not an earlier Conv output."""
+        pads = np.array([0, 0, 1, 1, 0, 0, 1, 1], dtype=np.int64)
+        nodes = [
+            helper.make_node("Conv", ["X", "W0"], ["C0"]),
+            helper.make_node("Pad", ["C0", "P"], ["Q"]),
+            helper.make_node("Conv", ["Q", "W1"], ["Y"]),
+        ]
+        model = _conv_gemm_model(
+            nodes,
+            [1, 3, 2, 2],
+            {"Y": [1, 4, 1, 1]},
+            {"W0": self._weights(3, 3, 1, 1), "P": pads, "W1": self._weights(4, 3, 4, 4)},
+        )
+        self._check(
+            model,
+            ["Conv", "Pad", "Flatten", "Gemm", "Reshape"],
+            {"X": self._weights(1, 3, 2, 2)},
+        )
 
-        # This should fail with "4D weight" error when trying to process conv2
-        with pytest.raises((ValueError, NotImplementedError)):
-            _simplify_conv_to_flatten_gemm(nodes, initializers_dict, data_shapes)  # type: ignore[arg-type]  # dict invariance
+    def test_branching_input_is_rewritten_in_place(self):
+        """A Conv input with several consumers no longer aborts the pass."""
+        nodes = [
+            helper.make_node("Relu", ["X"], ["R"]),
+            helper.make_node("Conv", ["R", "W"], ["C"]),
+            helper.make_node("Flatten", ["C"], ["Y"]),
+            helper.make_node("Sigmoid", ["R"], ["Z"]),
+        ]
+        model = _conv_gemm_model(
+            nodes,
+            [1, 3, 2, 2],
+            {"Y": [1, 5], "Z": [1, 3, 2, 2]},
+            {"W": self._weights(5, 3, 2, 2)},
+        )
+        self._check(
+            model,
+            ["Relu", "Flatten", "Gemm", "Flatten", "Sigmoid"],
+            {"X": self._weights(1, 3, 2, 2)},
+        )
 
-    def test_single_conv_no_simplification(self):
-        """Test that single conv node is not simplified."""
-        X = create_tensor_value_info("X", "float32", [1, 3, 1, 1])
-        Y = create_tensor_value_info("Y", "float32", [1, 2])
+    @pytest.mark.parametrize(
+        ("weight_shape", "x_shape", "attrs"),
+        [
+            pytest.param((5, 3, 2), [1, 3, 2], {}, id="conv1d"),
+            pytest.param((5, 3, 1, 1), [1, 3, 2, 2], {}, id="kernel_smaller_than_input"),
+            pytest.param((4, 1, 2, 2), [1, 4, 2, 2], {"group": 4}, id="grouped"),
+        ],
+    )
+    def test_ineligible_conv_is_left_unchanged(self, weight_shape, x_shape, attrs):
+        nodes = [helper.make_node("Conv", ["X", "W"], ["Y"], **attrs)]
+        model = _conv_gemm_model(nodes, x_shape, {"Y": None}, {"W": self._weights(*weight_shape)})
+        self._check(model, ["Conv"], {"X": self._weights(*x_shape)})
 
-        conv_w = np.random.randn(2, 3, 1, 1).astype(np.float32)
-        initializers_list = [create_initializer("W", conv_w)]
-
-        conv = helper.make_node("Conv", inputs=["X", "W"], outputs=["Y"], name="conv1")
-
-        model = create_minimal_onnx_model([conv], [X], [Y], initializers_list)
-        nodes = list(model.graph.node)
-        initializers_dict = {init.name: init for init in model.graph.initializer}
-        data_shapes = {"X": [1, 3, 1, 1], "Y": [1, 2]}
-
-        result = _simplify_conv_to_flatten_gemm(nodes, initializers_dict, data_shapes)  # type: ignore[arg-type]  # dict invariance
-
-        # Single conv should not be simplified (no pre_conv_node)
-        assert len(result) == 1
-        assert result[0].op_type == "Conv"
-
-    def test_data_shapes_with_int_values(self):
-        """Test handling of data_shapes with int instead of list."""
-        X = create_tensor_value_info("X", "float32", [1, 3, 1, 1])
-        Y = create_tensor_value_info("Y", "float32", [1, 2])
-
-        conv_w = np.random.randn(2, 3, 1, 1).astype(np.float32)
-        initializers_list = [create_initializer("W", conv_w)]
-
-        conv1 = helper.make_node("Conv", inputs=["X", "W"], outputs=["C1"], name="conv1")
-        relu = helper.make_node("Relu", inputs=["C1"], outputs=["Y"], name="relu1")
-
-        model = create_minimal_onnx_model([conv1, relu], [X], [Y], initializers_list)
-        nodes = list(model.graph.node)
-        initializers_dict = {init.name: init for init in model.graph.initializer}
-
-        # Mix of int and list values in data_shapes
-        data_shapes = {"X": [1, 3, 1, 1], "C1": 2, "Y": [1, 2]}
-
-        result = _simplify_conv_to_flatten_gemm(nodes, initializers_dict, data_shapes)  # type: ignore[arg-type]  # dict invariance
-
-        # Should handle conversion properly
-        assert len(result) == len(nodes)
+    def test_runtime_weight_is_left_unchanged(self):
+        """A weight overridable as a graph input is not a constant."""
+        nodes = [helper.make_node("Conv", ["X", "W"], ["Y"])]
+        model = _conv_gemm_model(
+            nodes, [1, 3, 2, 2], {"Y": [1, 5, 1, 1]}, {"W": self._weights(5, 3, 2, 2)}
+        )
+        model.graph.input.append(
+            helper.make_tensor_value_info("W", TensorProto.FLOAT, [5, 3, 2, 2])
+        )
+        optimized = optimize_onnx(model, simplify_conv_to_flatten_gemm=True, has_batch_dim=False)
+        assert [node.op_type for node in optimized.graph.node] == ["Conv"]

@@ -3,46 +3,46 @@
 __docformat__ = "restructuredtext"
 __all__ = ["_reorder_by_strict_topological_order"]
 
-from onnx import NodeProto
+import heapq
 
-from slimonnx._utils import get_next_nodes_mapping
+from onnx import NodeProto
 
 
 def _reorder_by_strict_topological_order(nodes: list[NodeProto]) -> list[NodeProto]:
     """Reorder nodes by strict topological order.
 
+    Kahn's algorithm over node positions, so unnamed or duplicate-named nodes
+    are handled, deep chains do not recurse, and node names are not touched.
+    Among ready nodes the one earliest in ``nodes`` goes first, so an already
+    sorted list is returned unchanged.
+
     :param nodes: List of ONNX nodes.
     :return: Reordered list of nodes.
+    :raises RuntimeError: If the data edges form a cycle.
     """
-    next_nodes_mapping = get_next_nodes_mapping(nodes)
+    producer = {name: index for index, node in enumerate(nodes) for name in node.output if name}
+    consumers: list[list[int]] = [[] for _ in nodes]
+    in_degree = [0] * len(nodes)
+    for index, node in enumerate(nodes):
+        for source in {producer[name] for name in node.input if name in producer}:
+            if source != index:
+                consumers[source].append(index)
+                in_degree[index] += 1
 
-    # Topological sort
-    visited = {node.name: False for node in nodes}
-    stack = []
+    ready = [index for index, degree in enumerate(in_degree) if degree == 0]
+    heapq.heapify(ready)
+    order: list[int] = []
+    while ready:
+        index = heapq.heappop(ready)
+        order.append(index)
+        for consumer in consumers[index]:
+            in_degree[consumer] -= 1
+            if in_degree[consumer] == 0:
+                heapq.heappush(ready, consumer)
 
-    def _topological_sort(node_name: str):
-        nonlocal visited
-        nonlocal next_nodes_mapping
-        nonlocal stack
-        visited[node_name] = True
-        for next_node_name in next_nodes_mapping[node_name]:
-            if not visited[next_node_name]:
-                _topological_sort(next_node_name)
-        stack.append(node_name)
-
-    for node in nodes:
-        if not visited[node.name]:
-            _topological_sort(node.name)
-    stack.reverse()
-
-    # Reorder the nodes
-    name_node_mapping = {node.name: node for node in nodes}
-    new_nodes = [name_node_mapping[node_name] for node_name in stack]
-
-    if len(nodes) != len(new_nodes):
+    if len(order) != len(nodes):
         raise RuntimeError(
             f"Node count mismatch after topological ordering: "
-            f"original={len(nodes)}, reordered={len(new_nodes)}."
+            f"original={len(nodes)}, reordered={len(order)} (cycle in the graph)."
         )
-
-    return new_nodes
+    return [nodes[index] for index in order]

@@ -149,8 +149,8 @@ def _resolve_reshape_negative_one(
         if isinstance(output_shape, int):
             output_shape = [output_shape]
 
-        if 0 in output_shape:
-            # Output shape is dynamic/unknown, cannot resolve
+        if any(not isinstance(dim, int) or dim <= 0 for dim in output_shape):
+            # Unknown dims (shapeonnx reports them as -1 or 0) cannot be pinned.
             continue
 
         # Create new shape tensor with concrete values

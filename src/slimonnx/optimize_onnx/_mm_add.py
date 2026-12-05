@@ -8,6 +8,8 @@ from onnx import NodeProto, TensorProto
 
 from slimonnx.optimize_onnx._utils import _is_only_next_node
 
+_GEMM_FLOAT_TYPES = frozenset({TensorProto.FLOAT, TensorProto.DOUBLE, TensorProto.FLOAT16})
+
 
 def _extract_matmul_add_params(
     matmul_node: NodeProto, add_node: NodeProto, initializers: dict[str, TensorProto]
@@ -57,6 +59,10 @@ def _can_fuse_to_gemm_matmul_add(
 
     :return: True if can fuse to Gemm
     """
+    # onnxruntime implements Gemm only for floating types; an integer
+    # MatMul+Add would become an unrunnable node.
+    if initializers[weight_name].data_type not in _GEMM_FLOAT_TYPES:
+        return False
     weight_shape = tuple(initializers[weight_name].dims)
     bias_shape = tuple(initializers[bias_name].dims)
     if len(weight_shape) != 2 or len(bias_shape) != 1:

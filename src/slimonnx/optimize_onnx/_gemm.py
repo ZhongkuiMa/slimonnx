@@ -45,7 +45,8 @@ def _normalize_gemm_matrix_input(
         array = array.copy().T
 
     if scale != 1.0:
-        array = array * scale
+        # Keep the tensor dtype: a 0-d float32 times a Python float is float64.
+        array = (array * scale).astype(array.dtype, copy=False)
         scale = 1.0
 
     used_names = set(initializers) if used_names is None else used_names
@@ -82,7 +83,7 @@ def _normalize_gemm_bias_input(
     array = onnx.numpy_helper.to_array(initializer)
 
     if beta != 1.0:
-        array = array * beta
+        array = (array * beta).astype(array.dtype, copy=False)
         beta = 1.0
 
     used_names = set(initializers) if used_names is None else used_names

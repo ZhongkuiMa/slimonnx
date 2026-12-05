@@ -13,10 +13,34 @@ from slimonnx.optimize_onnx._utils import _make_unique_name
 
 _POW2_EXPONENT_NAME = "slimonnx_pow2_exp"
 
+# Pow with an int64 exponent needs opset 12 (T1 split from T); its base type
+# constraint T covers these element types (bfloat16 from opset 13).
+_POW_MIN_OPSET = 12
+_POW_BASE_TYPES = frozenset(
+    {
+        TensorProto.FLOAT16,
+        TensorProto.FLOAT,
+        TensorProto.DOUBLE,
+        TensorProto.INT32,
+        TensorProto.INT64,
+    }
+)
+_POW_BASE_TYPES_OPSET13 = _POW_BASE_TYPES | {TensorProto.BFLOAT16}
+
+
+def _pow_accepts(elem_type: int | None, opset: int) -> bool:
+    """Return whether ``Pow(x, int64 2)`` is valid for ``x`` of ``elem_type``."""
+    if opset < _POW_MIN_OPSET or elem_type is None:
+        return False
+    allowed = _POW_BASE_TYPES_OPSET13 if opset >= 13 else _POW_BASE_TYPES
+    return elem_type in allowed
+
 
 def _canonicalize_self_mul(
     nodes: list[NodeProto],
     initializers: dict[str, TensorProto],
+    elem_types: dict[str, int],
+    opset: int,
 ) -> list[NodeProto]:
     """Rewrite exact ``Mul(x, x)`` nodes as unary square expressions.
 
@@ -26,11 +50,14 @@ def _canonicalize_self_mul(
     One shared scalar exponent is materialized only when the graph contains at
     least one eligible node.
 
-    Custom-domain operators, malformed arity, and genuinely distinct operands
-    are preserved unchanged.
+    Custom-domain operators, malformed arity, genuinely distinct operands,
+    and operands whose element type ``Pow`` rejects at this opset (or whose
+    type is unknown) are preserved unchanged.
 
     :param nodes: Graph nodes in topological order.
     :param initializers: Initializer map, mutated with the shared exponent.
+    :param elem_types: Inferred element type per tensor name.
+    :param opset: Default-domain opset version of the model.
     :return: Nodes with every standard-domain self-Mul represented as Pow(2).
     """
     eligible = [
@@ -41,6 +68,7 @@ def _canonicalize_self_mul(
         and len(node.input) == 2
         and bool(node.input[0])
         and node.input[0] == node.input[1]
+        and _pow_accepts(elem_types.get(node.input[0]), opset)
     ]
     if not eligible:
         return nodes

@@ -411,7 +411,10 @@ def _optimize_with_config(
 
     graph_name = model.graph.name + "_slimmed"
     model = clear_onnx_docstring(model)
-    data_types = _infer_element_types(model) if config.remove_redundant_operations else {}
+    data_types = _infer_element_types(model)
+    default_opset = next(
+        (entry.version for entry in model.opset_import if entry.domain in ("", "ai.onnx")), 1
+    )
 
     initializers = get_initializers(model)
     graph_input_names = {value.name for value in model.graph.input}
@@ -447,7 +450,7 @@ def _optimize_with_config(
     nodes = list(model.graph.node)
     nodes = convert_constant_to_initializer(nodes, initializers)
     protected_initializer_names = {value.name for value in model.graph.output}
-    nodes = _canonicalize_self_mul(nodes, initializers)
+    nodes = _canonicalize_self_mul(nodes, initializers, data_types, default_opset)
     if config.canonicalize_quantization:
         nodes, initializers = _canonicalize_quantization(
             nodes,

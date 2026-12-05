@@ -20,6 +20,16 @@ def _allowzero(node: NodeProto) -> int:
     return next((int(attr.i) for attr in node.attribute if attr.name == "allowzero"), 0)
 
 
+def _is_full_shape_of(node: NodeProto, source: str) -> bool:
+    """Return whether ``node`` is a plain ``Shape(source)`` (no start/end slice)."""
+    return (
+        node.op_type == "Shape"
+        and list(node.input) == [source]
+        and len(node.output) == 1
+        and not node.attribute
+    )
+
+
 def _canonicalize_legacy_softmax(
     nodes: list[NodeProto],
     initializers: dict[str, TensorProto],
@@ -57,9 +67,7 @@ def _canonicalize_legacy_softmax(
             continue
         source = flatten.input[0]
         if shape is not None:
-            if shape.op_type != "Shape" or len(shape.input) != 1 or len(shape.output) != 1:
-                continue
-            if shape.input[0] != source:
+            if not _is_full_shape_of(shape, source):
                 continue
             shape_output = shape.output[0]
         elif shape_initializer is not None:

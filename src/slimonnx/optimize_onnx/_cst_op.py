@@ -181,7 +181,8 @@ def _execute_range(node: NodeProto, initializers: dict[str, TensorProto]) -> np.
     if not (start is not None and limit is not None and delta is not None):
         return None
 
-    return np.arange(start, limit, delta)
+    # ONNX Range output type is the input type; numpy widens to int64/float64.
+    return np.arange(start, limit, delta).astype(start_array.dtype, copy=False)
 
 
 def _execute_reduce_sum(node: NodeProto, initializers: dict[str, TensorProto]) -> np.ndarray:
@@ -196,17 +197,16 @@ def _execute_reduce_sum(node: NodeProto, initializers: dict[str, TensorProto]) -
     tensor = onnx.numpy_helper.to_array(initializers[node.input[0]])
     attrs = get_onnx_attrs(node, initializers)
 
-    if len(node.input) > 1:
-        axes = onnx.numpy_helper.to_array(initializers[node.input[1]])
-        keepdims = attrs["keepdims"]
-        return cast(np.ndarray, np.sum(tensor, axis=tuple(axes), keepdims=keepdims))
-
-    if attrs["noop_with_empty_axes"]:
-        return tensor
-
-    axes_list = np.arange(len(tensor.shape))
-    keepdims = attrs["keepdims"]
-    return cast(np.ndarray, np.sum(tensor, axis=tuple(axes_list), keepdims=keepdims))
+    # Opset >= 13 passes axes as input 1; earlier opsets use the attribute.
+    # Absent or empty axes reduce every axis (noop_with_empty_axes=1 is
+    # rejected by the attribute extractor).
+    if len(node.input) > 1 and node.input[1]:
+        axes = onnx.numpy_helper.to_array(initializers[node.input[1]]).reshape(-1)
+    else:
+        axes = np.asarray(attrs.get("axes") or (), dtype=np.int64)
+    axis = tuple(int(a) for a in axes) if axes.size else None
+    total = np.sum(tensor, axis=axis, keepdims=bool(attrs["keepdims"]))
+    return cast(np.ndarray, np.asarray(total).astype(tensor.dtype, copy=False))
 
 
 def _execute_concat(
@@ -263,7 +263,8 @@ def _execute_binary_arithmetic(node: NodeProto, initializers: dict[str, TensorPr
     if op_type == "MatMul":
         return cast(np.ndarray, np.matmul(tensor1, tensor2))
     if op_type == "Pow":
-        return cast(np.ndarray, np.power(tensor1, tensor2))
+        # ONNX Pow returns the base type whatever the exponent type.
+        return cast(np.ndarray, np.power(tensor1, tensor2).astype(tensor1.dtype, copy=False))
     raise ValueError(f"_execute_binary_arithmetic called with unsupported op_type: {op_type}")
 
 
@@ -310,7 +311,11 @@ def _execute_shape_manipulation_ops(
 
     if op_type == "Reshape":
         data = onnx.numpy_helper.to_array(initializers[node.input[0]])
-        shape = onnx.numpy_helper.to_array(initializers[node.input[1]])
+        shape = [int(d) for d in onnx.numpy_helper.to_array(initializers[node.input[1]])]
+        allowzero = get_onnx_attrs(node, initializers)["allowzero"]
+        if not allowzero:
+            # A 0 entry copies the input dim at the same index.
+            shape = [data.shape[i] if d == 0 else d for i, d in enumerate(shape)]
         return data.reshape(shape)
 
     return None
@@ -517,6 +522,13 @@ def _fuse_constant_nodes(
                 continue
             value = np.array(_ensure_shape_is_list(source_shape), dtype=np.int64)
             if len(value) == 1 and value[0] == 0:
+                continue
+            # Shape-15 start/end select a slice; Python slicing matches the
+            # ONNX rule (negative += rank, then clamp to [0, rank]).
+            bounds = {attr.name: int(attr.i) for attr in node.attribute}
+            value = value[bounds.get("start", 0) : bounds.get("end")]
+            if np.any(value < 0):
+                # shapeonnx reports symbolic dims as -1: not a constant.
                 continue
 
             initializer = onnx.numpy_helper.from_array(value, node.output[0])

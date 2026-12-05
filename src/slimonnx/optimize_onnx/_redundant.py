@@ -95,6 +95,31 @@ def _is_redundant_arithmetic_op(
     return False, None
 
 
+def _identity_keeps_shape(
+    replacement: str,
+    constant: str,
+    initializers: dict[str, TensorProto],
+    data_shapes: dict[str, int | list[int]],
+) -> bool:
+    """Return whether broadcasting ``constant`` against ``replacement`` is a no-op.
+
+    ``x + zeros`` is only ``x`` when the constant does not enlarge the
+    result: its rank is at most ``x``'s and every right-aligned dim is 1
+    or equal to a known positive dim of ``x``.
+    """
+    constant_shape = [int(d) for d in initializers[constant].dims]
+    if replacement in initializers:
+        replacement_shape: int | list[int] | None = [int(d) for d in initializers[replacement].dims]
+    else:
+        replacement_shape = data_shapes.get(replacement)
+    if isinstance(replacement_shape, int):
+        replacement_shape = [replacement_shape]
+    if not isinstance(replacement_shape, list) or len(constant_shape) > len(replacement_shape):
+        return False
+    tail = replacement_shape[len(replacement_shape) - len(constant_shape) :]
+    return all(c == 1 or (r > 0 and c == r) for c, r in zip(constant_shape, tail, strict=True))
+
+
 def _is_redundant_pad(node: NodeProto, initializers: dict[str, TensorProto]) -> bool:
     """Check if Pad operation is redundant (all zeros).
 
@@ -104,6 +129,9 @@ def _is_redundant_pad(node: NodeProto, initializers: dict[str, TensorProto]) -> 
 
     :return: True if redundant
     """
+    # Opset < 11 Pad carries pads as an attribute, not input 1.
+    if len(node.input) < 2 or node.input[1] not in initializers:
+        return False
     initializer = initializers[node.input[1]]
     array = onnx.numpy_helper.to_array(initializer)
     return bool(np.all(array == 0))
@@ -146,8 +174,12 @@ def _remove_redundant_operations(
 
         elif node.op_type in {"Add", "Sub", "Mul", "Div"}:
             is_redundant, initializer_name = _is_redundant_arithmetic_op(node, initializers)
-            if is_redundant and initializer_name is not None:
-                replacement = node.input[1] if node.input[0] == initializer_name else node.input[0]
+            replacement = node.input[1] if node.input[0] == initializer_name else node.input[0]
+            if (
+                is_redundant
+                and initializer_name is not None
+                and _identity_keeps_shape(replacement, initializer_name, initializers, data_shapes)
+            ):
                 removable_initializers.add(initializer_name)
                 _rewire_redundant_node(node, nodes, output_nodes, replacement)
                 continue
