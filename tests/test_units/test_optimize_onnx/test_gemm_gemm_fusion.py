@@ -27,205 +27,143 @@ from _helpers import (
 )
 
 
+def _gemm_chain(length: int, *, relu_after_first: bool = False):
+    """Build ``X -> Gemm -> ... -> Gemm`` (optionally with a Relu after the first Gemm)."""
+    rng = np.random.default_rng(length)
+    widths = [3, 4, 5, 6][: length + 1]
+    nodes = []
+    initializers = []
+    data = "X"
+    for index in range(length):
+        weight, bias = f"W{index + 1}", f"B{index + 1}"
+        initializers.append(
+            create_initializer(weight, rng.standard_normal(widths[index : index + 2]))
+        )
+        initializers.append(create_initializer(bias, rng.standard_normal(widths[index + 1])))
+        output = f"Y{index + 1}"
+        nodes.append(helper.make_node("Gemm", [data, weight, bias], [output]))
+        data = output
+        if index == 0 and relu_after_first:
+            nodes.append(helper.make_node("Relu", [data], ["R"]))
+            data = "R"
+    model = create_minimal_onnx_model(
+        nodes,
+        [create_tensor_value_info("X", "float32", [2, widths[0]])],
+        [create_tensor_value_info(data, "float32", [2, widths[length]])],
+        initializers,
+    )
+    return model, list(model.graph.node), {init.name: init for init in model.graph.initializer}
+
+
 class TestCountNodeConnections:
     """Test _count_node_connections function."""
 
     @pytest.mark.parametrize(
-        "num_gemms",
+        ("length", "index", "expected"),
         [
-            pytest.param(1, id="single"),
-            pytest.param(2, id="chain"),
+            pytest.param(1, 0, (0, 0), id="single"),
+            pytest.param(2, 0, (0, 1), id="chain_head"),
+            pytest.param(2, 1, (1, 0), id="chain_tail"),
         ],
     )
-    def test_returns_connection_counts(self, num_gemms):
-        """Test that _count_node_connections returns integer counts."""
-        if num_gemms == 1:
-            X = create_tensor_value_info("X", "float32", [2, 3])
-            Y = create_tensor_value_info("Y", "float32", [2, 4])
-            W = create_initializer("W", np.random.randn(3, 4).astype(np.float32))
-            B = create_initializer("B", np.zeros(4, dtype=np.float32))
-            gemm = helper.make_node("Gemm", inputs=["X", "W", "B"], outputs=["Y"])
-            model = create_minimal_onnx_model([gemm], [X], [Y], [W, B])
-        else:
-            X = create_tensor_value_info("X", "float32", [2, 3])
-            Z = create_tensor_value_info("Z", "float32", [2, 5])
-            W1 = create_initializer("W1", np.random.randn(3, 4).astype(np.float32))
-            B1 = create_initializer("B1", np.zeros(4, dtype=np.float32))
-            W2 = create_initializer("W2", np.random.randn(4, 5).astype(np.float32))
-            B2 = create_initializer("B2", np.zeros(5, dtype=np.float32))
-            gemm1 = helper.make_node("Gemm", inputs=["X", "W1", "B1"], outputs=["Y"])
-            gemm2 = helper.make_node("Gemm", inputs=["Y", "W2", "B2"], outputs=["Z"])
-            model = create_minimal_onnx_model([gemm1, gemm2], [X], [Z], [W1, B1, W2, B2])
+    def test_counts_gemm_producers_and_consumers(self, length, index, expected):
+        """Count node producers of the Gemm inputs and consumers of its output."""
+        _, nodes, _ = _gemm_chain(length)
 
-        nodes = list(model.graph.node)
-        producer_count, consumer_count = _count_node_connections(nodes[0], nodes)
-        assert isinstance(producer_count, int)
-        assert isinstance(consumer_count, int)
+        assert _count_node_connections(nodes[index], nodes) == expected
 
 
 class TestFilterFusableGemmNodes:
     """Test _filter_fusable_gemm_nodes function."""
 
     @pytest.mark.parametrize(
-        ("has_other_nodes", "gemm_count"),
+        ("length", "relu", "expected"),
         [
-            pytest.param(True, 1, id="single"),
-            pytest.param(False, 2, id="multiple"),
-            pytest.param(False, 0, id="no_gemms"),
+            pytest.param(0, False, [], id="no_gemms"),
+            pytest.param(1, False, ["Y1"], id="single"),
+            pytest.param(2, False, ["Y2", "Y1"], id="multiple_reversed"),
+            pytest.param(2, True, ["Y2", "Y1"], id="relu_between"),
         ],
     )
-    def test_returns_node_list(self, has_other_nodes, gemm_count):
-        """Test that _filter_fusable_gemm_nodes returns a list of nodes."""
-        if gemm_count == 0:
-            X = create_tensor_value_info("X", "float32", [2, 3])
-            Y = create_tensor_value_info("Y", "float32", [2, 3])
-            relu = helper.make_node("Relu", inputs=["X"], outputs=["Y"])
-            model = create_minimal_onnx_model([relu], [X], [Y])
-        elif gemm_count == 1:
-            X = create_tensor_value_info("X", "float32", [2, 3])
-            Y = create_tensor_value_info("Y", "float32", [2, 4])
-            W = create_initializer("W", np.random.randn(3, 4).astype(np.float32))
-            B = create_initializer("B", np.zeros(4, dtype=np.float32))
-            gemm = helper.make_node("Gemm", inputs=["X", "W", "B"], outputs=["Y"])
-            nodes_list = [gemm]
-            if has_other_nodes:
-                relu = helper.make_node("Relu", inputs=["Y"], outputs=["Z"])
-                nodes_list.append(relu)
-            model = create_minimal_onnx_model(nodes_list, [X], [Y], [W, B])
+    def test_returns_fusable_gemms_in_reverse_order(self, length, relu, expected):
+        """Constant affine Gemms with single connections are fusable."""
+        if length == 0:
+            relu_node = helper.make_node("Relu", ["X"], ["Y"])
+            nodes, initializers = [relu_node], {}
         else:
-            X = create_tensor_value_info("X", "float32", [2, 3])
-            Z = create_tensor_value_info("Z", "float32", [2, 5])
-            W1 = create_initializer("W1", np.random.randn(3, 4).astype(np.float32))
-            B1 = create_initializer("B1", np.zeros(4, dtype=np.float32))
-            W2 = create_initializer("W2", np.random.randn(4, 5).astype(np.float32))
-            B2 = create_initializer("B2", np.zeros(5, dtype=np.float32))
-            gemm1 = helper.make_node("Gemm", inputs=["X", "W1", "B1"], outputs=["Y"])
-            gemm2 = helper.make_node("Gemm", inputs=["Y", "W2", "B2"], outputs=["Z"])
-            model = create_minimal_onnx_model([gemm1, gemm2], [X], [Z], [W1, B1, W2, B2])
+            _, nodes, initializers = _gemm_chain(length, relu_after_first=relu)
 
-        nodes = list(model.graph.node)
-        initializers = {init.name: init for init in model.graph.initializer}
         result = _filter_fusable_gemm_nodes(nodes, initializers)
-        assert isinstance(result, list)
+
+        assert [node.output[0] for node in result] == expected
+
+    def test_transposed_gemm_is_not_fusable(self):
+        """A Gemm with transB is not a plain affine map and stays out."""
+        _, nodes, initializers = _gemm_chain(2)
+        nodes[1].attribute.append(helper.make_attribute("transB", 1))
+
+        result = _filter_fusable_gemm_nodes(nodes, initializers)
+
+        assert [node.output[0] for node in result] == ["Y1"]
 
 
 class TestGroupAdjacentGemmNodes:
     """Test _group_adjacent_gemm_nodes function."""
 
     @pytest.mark.parametrize(
-        ("consecutive", "count"),
+        ("length", "relu", "expected"),
         [
-            pytest.param(True, 2, id="consecutive"),
-            pytest.param(False, 1, id="single"),
+            pytest.param(2, False, [["Y1", "Y2"]], id="consecutive"),
+            pytest.param(3, False, [["Y1", "Y2", "Y3"]], id="three"),
+            pytest.param(2, True, [], id="relu_between"),
+            pytest.param(1, False, [], id="single"),
         ],
     )
-    def test_returns_grouped_nodes(self, consecutive, count):
-        """Test that _group_adjacent_gemm_nodes returns grouped node list."""
-        if not consecutive and count == 1:
-            X = create_tensor_value_info("X", "float32", [2, 3])
-            Y = create_tensor_value_info("Y", "float32", [2, 4])
-            W = create_initializer("W", np.random.randn(3, 4).astype(np.float32))
-            B = create_initializer("B", np.zeros(4, dtype=np.float32))
-            gemm = helper.make_node("Gemm", inputs=["X", "W", "B"], outputs=["Y"])
-            model = create_minimal_onnx_model([gemm], [X], [Y], [W, B])
-        else:
-            X = create_tensor_value_info("X", "float32", [2, 3])
-            Z = create_tensor_value_info("Z", "float32", [2, 5])
-            W1 = create_initializer("W1", np.random.randn(3, 4).astype(np.float32))
-            B1 = create_initializer("B1", np.zeros(4, dtype=np.float32))
-            W2 = create_initializer("W2", np.random.randn(4, 5).astype(np.float32))
-            B2 = create_initializer("B2", np.zeros(5, dtype=np.float32))
-            gemm1 = helper.make_node("Gemm", inputs=["X", "W1", "B1"], outputs=["Y"])
-            gemm2 = helper.make_node("Gemm", inputs=["Y", "W2", "B2"], outputs=["Z"])
+    def test_groups_data_connected_chains(self, length, relu, expected):
+        """Only producer -> consumer chains are grouped, in topological order."""
+        _, nodes, initializers = _gemm_chain(length, relu_after_first=relu)
+        fusable = _filter_fusable_gemm_nodes(nodes, initializers)
 
-            if consecutive:
-                model = create_minimal_onnx_model([gemm1, gemm2], [X], [Z], [W1, B1, W2, B2])
-            else:
-                relu = helper.make_node("Relu", inputs=["Y"], outputs=["R"])
-                model = create_minimal_onnx_model([gemm1, relu, gemm2], [X], [Z], [W1, B1, W2, B2])
+        groups = _group_adjacent_gemm_nodes(fusable, initializers)
 
-        nodes = list(model.graph.node)
-        initializers = {init.name: init for init in model.graph.initializer}
+        assert [[node.output[0] for node in group] for group in groups] == expected
 
-        # Filter Gemm nodes if not consecutive
-        if not consecutive:
-            nodes = [node for node in nodes if node.op_type == "Gemm"]
+    def test_public_intermediate_output_blocks_grouping(self):
+        """A chain whose intermediate output is a graph output is not fused."""
+        _, nodes, initializers = _gemm_chain(2)
+        fusable = _filter_fusable_gemm_nodes(nodes, initializers)
 
-        result = _group_adjacent_gemm_nodes(nodes, initializers)
-        assert isinstance(result, list)
+        assert _group_adjacent_gemm_nodes(fusable, initializers, {"Y1"}) == []
 
 
 class TestFuseGemmGemm:
     """Test _fuse_gemm_gemm function."""
 
     @pytest.mark.parametrize(
-        "config",
+        ("length", "relu", "expected_ops"),
         [
-            pytest.param("two_consecutive", id="two_consecutive"),
-            pytest.param("single", id="single"),
-            pytest.param("with_relu", id="with_other_nodes"),
-            pytest.param("three", id="three_consecutive"),
+            pytest.param(1, False, ["Gemm"], id="single"),
+            pytest.param(2, False, ["Gemm"], id="two_consecutive"),
+            pytest.param(3, False, ["Gemm"], id="three_consecutive"),
+            pytest.param(2, True, ["Gemm", "Relu", "Gemm"], id="with_other_nodes"),
         ],
     )
-    def test_produces_fused_nodes(self, config):
-        """Test that _fuse_gemm_gemm produces fused node outputs."""
-        if config == "two_consecutive":
-            X = create_tensor_value_info("X", "float32", [2, 3])
-            Z = create_tensor_value_info("Z", "float32", [2, 5])
-            W1 = create_initializer("W1", np.random.randn(3, 4).astype(np.float32))
-            B1 = create_initializer("B1", np.zeros(4, dtype=np.float32))
-            W2 = create_initializer("W2", np.random.randn(4, 5).astype(np.float32))
-            B2 = create_initializer("B2", np.zeros(5, dtype=np.float32))
-            gemm1 = helper.make_node("Gemm", inputs=["X", "W1", "B1"], outputs=["Y"])
-            gemm2 = helper.make_node("Gemm", inputs=["Y", "W2", "B2"], outputs=["Z"])
-            model = create_minimal_onnx_model([gemm1, gemm2], [X], [Z], [W1, B1, W2, B2])
-            expected_len = 0
-        elif config == "single":
-            X = create_tensor_value_info("X", "float32", [2, 3])
-            Y = create_tensor_value_info("Y", "float32", [2, 4])
-            W = create_initializer("W", np.random.randn(3, 4).astype(np.float32))
-            B = create_initializer("B", np.zeros(4, dtype=np.float32))
-            gemm = helper.make_node("Gemm", inputs=["X", "W", "B"], outputs=["Y"])
-            model = create_minimal_onnx_model([gemm], [X], [Y], [W, B])
-            expected_len = 1
-        elif config == "with_relu":
-            X = create_tensor_value_info("X", "float32", [2, 3])
-            Z = create_tensor_value_info("Z", "float32", [2, 5])
-            W1 = create_initializer("W1", np.random.randn(3, 4).astype(np.float32))
-            B1 = create_initializer("B1", np.zeros(4, dtype=np.float32))
-            W2 = create_initializer("W2", np.random.randn(4, 5).astype(np.float32))
-            B2 = create_initializer("B2", np.zeros(5, dtype=np.float32))
-            gemm1 = helper.make_node("Gemm", inputs=["X", "W1", "B1"], outputs=["Y"])
-            relu = helper.make_node("Relu", inputs=["Y"], outputs=["R"])
-            gemm2 = helper.make_node("Gemm", inputs=["R", "W2", "B2"], outputs=["Z"])
-            model = create_minimal_onnx_model([gemm1, relu, gemm2], [X], [Z], [W1, B1, W2, B2])
-            expected_len = 3
-        else:  # three
-            X = create_tensor_value_info("X", "float32", [2, 3])
-            W = create_tensor_value_info("W", "float32", [2, 6])
-            W1 = create_initializer("W1", np.random.randn(3, 4).astype(np.float32))
-            B1 = create_initializer("B1", np.zeros(4, dtype=np.float32))
-            W2 = create_initializer("W2", np.random.randn(4, 5).astype(np.float32))
-            B2 = create_initializer("B2", np.zeros(5, dtype=np.float32))
-            W3 = create_initializer("W3", np.random.randn(5, 6).astype(np.float32))
-            B3 = create_initializer("B3", np.zeros(6, dtype=np.float32))
-            gemm1 = helper.make_node("Gemm", inputs=["X", "W1", "B1"], outputs=["Y1"])
-            gemm2 = helper.make_node("Gemm", inputs=["Y1", "W2", "B2"], outputs=["Y2"])
-            gemm3 = helper.make_node("Gemm", inputs=["Y2", "W3", "B3"], outputs=["W"])
-            model = create_minimal_onnx_model(
-                [gemm1, gemm2, gemm3], [X], [W], [W1, B1, W2, B2, W3, B3]
-            )
-            expected_len = 0
+    def test_fuses_chains_and_preserves_outputs(self, length, relu, expected_ops):
+        """Fused chains collapse to one Gemm that computes the same function."""
+        model, nodes, initializers = _gemm_chain(length, relu_after_first=relu)
 
-        nodes = list(model.graph.node)
-        initializers = {init.name: init for init in model.graph.initializer}
         result = _fuse_gemm_gemm(nodes, initializers)
 
-        assert isinstance(result, list)
-        if config in ("single", "with_relu"):
-            assert len(result) == expected_len
-        else:
-            assert len(result) >= expected_len
+        assert [node.op_type for node in result] == expected_ops
+        assert result[-1].output[0] == model.graph.output[0].name
+        fused = create_minimal_onnx_model(
+            result,
+            list(model.graph.input),
+            list(model.graph.output),
+            list(initializers.values()),
+        )
+        inputs = {"X": np.random.default_rng(7).standard_normal((2, 3)).astype(np.float32)}
+        assert_models_equivalent(model, fused, inputs, rtol=1e-4, atol=1e-5)
 
     def test_preserves_observable_initializer(self):
         """Fusion privatizes a weight that is also a graph output."""
