@@ -34,7 +34,7 @@ from slimonnx.optimize_onnx._depthwise_conv import (
     _fuse_depthwise_conv_bn_or_bn_depthwise_conv,
 )
 from slimonnx.optimize_onnx._dropout import remove_dropout as _remove_dropout
-from slimonnx.optimize_onnx._gemm import _simplify_gemm
+from slimonnx.optimize_onnx._gemm import _simplify_gemm, check_gemm_scales
 from slimonnx.optimize_onnx._gemm_gemm import _fuse_gemm_gemm
 from slimonnx.optimize_onnx._mm_add import _fuse_matmul_add
 from slimonnx.optimize_onnx._name import _simplify_names
@@ -201,6 +201,8 @@ def _run_gemm_bn_passes(
         )
         data_shapes = None
 
+    if config.require_exact_gemm:
+        check_gemm_scales(nodes, initializers)
     if simplify_gemm:
         nodes = _simplify_gemm(
             nodes,
@@ -222,7 +224,9 @@ def _run_gemm_bn_passes(
         max_iters = max(1, len(nodes))
         for _ in range(max_iters):
             before = len(nodes)
-            nodes = _fuse_gemm_gemm(nodes, initializers, graph_output_names)
+            nodes = _fuse_gemm_gemm(
+                nodes, initializers, graph_output_names, require_exact=config.require_exact_gemm
+            )
             if len(nodes) == before:
                 break
 

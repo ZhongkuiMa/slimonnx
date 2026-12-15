@@ -31,6 +31,7 @@ class OptimizationConfig:
     :param fuse_bn_gemm: Fold a preceding BatchNormalization into Gemm.
     :param fuse_transpose_bn_transpose: Collapse a Transpose-BatchNormalization-Transpose chain.
     :param fuse_transpose_matmul_transpose: Collapse a Transpose-MatMul-Transpose chain.
+    :param require_exact_gemm: Require exact initializer scaling and Gemm chain fusion.
     :param fuse_gemm_gemm: Compose adjacent compatible Gemm operators.
     :param collapse_complementary_relu: Collapse a recognized complementary-ReLU construction.
     :param simplify_conv_to_flatten_gemm: Rewrite eligible convolution patterns as Flatten-Gemm.
@@ -74,6 +75,7 @@ class OptimizationConfig:
 
     # Model properties
     has_batch_dim: bool = True
+    require_exact_gemm: bool = False
 
 
 @dataclass(frozen=True)

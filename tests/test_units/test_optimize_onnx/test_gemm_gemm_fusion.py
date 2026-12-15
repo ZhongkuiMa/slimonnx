@@ -261,3 +261,35 @@ class TestGemmGemmFusionGraphs:
 
         assert [node.op_type for node in optimized.graph.node] == ["Gemm", "Gemm", "Gemm"]
         assert_models_equivalent(model, optimized, feeds, rtol=1e-5, atol=1e-5)
+
+
+@pytest.mark.parametrize(("n", "expected"), [(2, 1), (4096, 2)])
+def test_exact_fusion_preserves_cancelling_products(n, expected):
+    nodes = [
+        helper.make_node("Gemm", ["X", "W", "b"], ["T"]),
+        helper.make_node("Gemm", ["T", "P", "q"], ["Y"]),
+    ]
+    data = {"W": [[-n - 1, n + 2]], "b": [0, 0], "P": [[n + 1], [n]], "q": [0]}
+    tensors = {
+        k: numpy_helper.from_array(np.array(v, dtype=np.float32), k) for k, v in data.items()
+    }
+    result = _fuse_gemm_gemm(nodes, tensors, require_exact=True)
+    assert len(result) == expected
+    if expected == 1:
+        assert numpy_helper.to_array(tensors[result[0].input[1]]).item() == -1
+    else:
+        assert set(tensors) == set(data)
+        assert result == nodes
+
+
+@pytest.mark.parametrize("key", ["alpha", "beta"])
+def test_inexact_gemm_scale_is_rejected_before_rewrite(key):
+    from slimonnx import InexactGemmError
+    from slimonnx.optimize_onnx._gemm import check_gemm_scales
+
+    node = helper.make_node("Gemm", ["X", "W", "B"], ["Y"], **{key: 4097.0})
+    tensors = {
+        k: numpy_helper.from_array(np.array([4097], dtype=np.float32), k) for k in ["W", "B"]
+    }
+    with pytest.raises(InexactGemmError, match=key):
+        check_gemm_scales([node], tensors)

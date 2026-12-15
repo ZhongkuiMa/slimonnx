@@ -16,6 +16,7 @@ def test_public_api_is_exact() -> None:
     """Keep the supported root facade explicit and deterministic."""
     assert slimonnx.__all__ == [
         "AnalysisConfig",
+        "InexactGemmError",
         "OptimizationConfig",
         "SlimONNX",
         "ValidationConfig",

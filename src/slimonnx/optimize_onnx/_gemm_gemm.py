@@ -3,6 +3,7 @@
 __docformat__ = "restructuredtext"
 __all__ = ["_fuse_gemm_gemm"]
 
+import numpy as np
 import onnx
 from onnx import NodeProto, TensorProto
 
@@ -175,15 +176,42 @@ def _fuse_gemm_group(group: list[NodeProto], initializers: dict[str, TensorProto
     return new_gemm_node
 
 
+def _exact_chain(group: list[NodeProto], initializers: dict[str, TensorProto]) -> bool:
+    """Certify integer chains by bounding every intermediate partial sum."""
+    limit = 0
+    largest = 0
+    for i, node in enumerate(group):
+        *_, weight, bias = _get_gemm_params(node, initializers)
+        if weight.dtype not in (np.float32, np.float64) or bias.dtype != weight.dtype:
+            return False
+        if any(
+            not t.size or not np.isfinite(t).all() or not np.array_equal(t, np.trunc(t))
+            for t in (weight, bias)
+        ):
+            return False
+        limit = 1 << (np.finfo(weight.dtype).nmant + 1)
+        w = int(np.abs(weight).max())
+        b = int(np.abs(bias).max())
+        largest = largest * w * weight.shape[0] + b if i else max(w, b)
+        if largest > limit:
+            return False
+    return True
+
+
 def _fuse_gemm_gemm(
     nodes: list[NodeProto],
     initializers: dict[str, TensorProto],
     graph_output_names: set[str] | None = None,
+    *,
+    require_exact: bool = False,
 ) -> list[NodeProto]:
     """Fuse adjacent Gemm nodes into single Gemm operations."""
     # Filter and group Gemm nodes
     fusable_gemm_nodes = _filter_fusable_gemm_nodes(nodes, initializers)
     fused_groups = _group_adjacent_gemm_nodes(fusable_gemm_nodes, initializers, graph_output_names)
+
+    if require_exact:
+        fused_groups = [g for g in fused_groups if _exact_chain(g, initializers)]
 
     # Build lookup structures
     fused_output_names = [node.output[0] for group in fused_groups for node in group]

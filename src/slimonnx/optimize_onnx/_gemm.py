@@ -3,12 +3,42 @@
 __docformat__ = "restructuredtext"
 __all__ = ["_simplify_gemm"]
 
+import numpy as np
 import onnx.numpy_helper
 from onnx import NodeProto, TensorProto
 
 from slimonnx._constants import DEFAULT_GEMM_ALPHA, DEFAULT_GEMM_BETA
 from slimonnx.optimize_onnx._onnx_attrs import get_onnx_attrs
 from slimonnx.optimize_onnx._utils import _make_unique_name
+
+
+class InexactGemmError(ValueError):
+    """An initializer would change the real affine map after scaling."""
+
+
+def check_gemm_scales(nodes: list[NodeProto], initializers: dict[str, TensorProto]) -> None:
+    """Check scaling before normalization consumes the original attributes."""
+    for node in nodes:
+        if node.op_type != "Gemm":
+            continue
+        attrs = get_onnx_attrs(node, initializers)
+        for index, key in ((1, "alpha"), (2, "beta")):
+            scale = attrs.get(key, 1.0)
+            if scale == 1 or index >= len(node.input) or not node.input[index]:
+                continue
+            tensor = initializers.get(node.input[index])
+            if tensor is not None:
+                array = onnx.numpy_helper.to_array(tensor)
+                # ONNX FLOAT attributes times binary32 values fit binary64 exactly.
+                if array.dtype in (np.float16, np.float32):
+                    exact = array.astype(np.float64) * scale
+                    if np.isfinite(exact).all() and np.array_equal(
+                        exact, exact.astype(array.dtype)
+                    ):
+                        continue
+                elif array.dtype == np.float64 and scale in (-1, 0):
+                    continue
+            raise InexactGemmError(f"Cannot certify Gemm {node.name!r} {key} scaling")
 
 
 def _normalize_gemm_matrix_input(

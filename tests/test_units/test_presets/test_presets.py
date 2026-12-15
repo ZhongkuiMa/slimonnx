@@ -294,7 +294,7 @@ class TestAllOptimizations:
             for field in fields(config)
             if field.name != "has_batch_dim" and getattr(config, field.name) is not True
         }
-        assert disabled == set()
+        assert disabled == {"require_exact_gemm"}
 
     def test_returns_optimization_config(self):
         """Test that all_optimizations returns OptimizationConfig."""
