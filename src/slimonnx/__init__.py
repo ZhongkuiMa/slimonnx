@@ -13,6 +13,7 @@ __all__ = [
     "ValidationConfig",
     "__version__",
     "all_optimizations",
+    "check_gemm_scales",
     "get_preset",
 ]
 
@@ -22,7 +23,7 @@ from importlib.metadata import version as _pkg_version
 from slimonnx._configs import AnalysisConfig, OptimizationConfig, ValidationConfig
 from slimonnx._presets import all_optimizations, get_preset
 from slimonnx._slimonnx import SlimONNX
-from slimonnx.optimize_onnx._gemm import InexactGemmError
+from slimonnx.optimize_onnx._gemm import InexactGemmError, check_gemm_scales
 from slimonnx.preprocess._version_converter import _SLIMONNX_VERSION
 
 # Single source of truth: package metadata from pyproject.toml. Fall back to

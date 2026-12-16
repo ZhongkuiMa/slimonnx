@@ -17,7 +17,12 @@ class InexactGemmError(ValueError):
 
 
 def check_gemm_scales(nodes: list[NodeProto], initializers: dict[str, TensorProto]) -> None:
-    """Check scaling before normalization consumes the original attributes."""
+    """Check that folding Gemm scales into initializers preserves their values exactly.
+
+    :param nodes: Original ONNX nodes before normalization. Non-Gemm nodes are ignored.
+    :param initializers: Static operands indexed by ONNX tensor name.
+    :raises InexactGemmError: If an active scale cannot be certified in the operand dtype.
+    """
     for node in nodes:
         if node.op_type != "Gemm":
             continue

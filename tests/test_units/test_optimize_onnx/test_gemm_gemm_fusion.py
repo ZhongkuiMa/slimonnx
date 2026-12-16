@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 from onnx import helper, numpy_helper
 
+from slimonnx import InexactGemmError, check_gemm_scales
 from slimonnx.optimize_onnx import optimize_onnx
 from slimonnx.optimize_onnx._gemm_gemm import (
     _count_node_connections,
@@ -284,9 +285,6 @@ def test_exact_fusion_preserves_cancelling_products(n, expected):
 
 @pytest.mark.parametrize("key", ["alpha", "beta"])
 def test_inexact_gemm_scale_is_rejected_before_rewrite(key):
-    from slimonnx import InexactGemmError
-    from slimonnx.optimize_onnx._gemm import check_gemm_scales
-
     node = helper.make_node("Gemm", ["X", "W", "B"], ["Y"], **{key: 4097.0})
     tensors = {
         k: numpy_helper.from_array(np.array([4097], dtype=np.float32), k) for k in ["W", "B"]

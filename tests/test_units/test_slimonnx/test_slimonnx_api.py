@@ -22,6 +22,7 @@ def test_public_api_is_exact() -> None:
         "ValidationConfig",
         "__version__",
         "all_optimizations",
+        "check_gemm_scales",
         "get_preset",
     ]
 
