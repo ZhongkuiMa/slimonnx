@@ -36,7 +36,9 @@ def check_gemm_scales(nodes: list[NodeProto], initializers: dict[str, TensorProt
         if node.op_type != "Gemm":
             continue
         attrs = get_onnx_attrs(node, initializers)
-        for index, key in ((1, "alpha"), (2, "beta")):
+        # Normalization visits A first and resets alpha once it is absorbed.
+        alpha_index = 0 if node.input and node.input[0] in initializers else 1
+        for index, key in ((alpha_index, "alpha"), (2, "beta")):
             scale = attrs.get(key, 1.0)
             if scale == 1 or index >= len(node.input) or not node.input[index]:
                 continue

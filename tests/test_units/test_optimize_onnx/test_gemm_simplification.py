@@ -50,6 +50,25 @@ def test_unrepresentable_scales_report_gemm_error_under_strict_numpy(weight, alp
         check_gemm_scales([node], tensors)
 
 
+def test_alpha_check_follows_the_first_static_matrix():
+    """The first initializer absorbs alpha even if both operands are static."""
+    node = helper.make_node("Gemm", ["A", "B"], ["Y"], alpha=4097.0)
+    tensors = {
+        "A": create_initializer("A", [[4097.0]]),
+        "B": create_initializer("B", [[1.0]]),
+    }
+    with pytest.raises(InexactGemmError, match="alpha"):
+        check_gemm_scales([node], tensors)
+
+    tensors["A"], tensors["B"] = (
+        create_initializer("A", [[1.0]]),
+        create_initializer("B", [[4097.0]]),
+    )
+    check_gemm_scales([node], tensors)
+    (normalized,) = _simplify_gemm([node], tensors)
+    assert [numpy_helper.to_array(tensors[k]).item() for k in normalized.input] == [4097, 4097]
+
+
 class TestNormalizeGemmMatrixInput:
     """Test _normalize_gemm_matrix_input function."""
 
