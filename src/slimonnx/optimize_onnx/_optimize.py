@@ -29,7 +29,7 @@ from slimonnx.optimize_onnx._bn_gemm import (
 )
 from slimonnx.optimize_onnx._bn_transpose import _fuse_transpose_batchnorm_transpose
 from slimonnx.optimize_onnx._conv import _simplify_conv_to_flatten_gemm
-from slimonnx.optimize_onnx._cst_op import _fuse_constant_nodes
+from slimonnx.optimize_onnx._cst_op import _fold_static_arithmetic, _fuse_constant_nodes
 from slimonnx.optimize_onnx._depthwise_conv import (
     _fuse_depthwise_conv_bn_or_bn_depthwise_conv,
 )
@@ -110,12 +110,13 @@ def _run_shape_based_passes(
     graph_output_names = {output.name for output in output_nodes}
 
     if config.constant_folding:
+        nodes = _fold_static_arithmetic(nodes, initializers)
         data_shapes = _infer_shapes(nodes, initializers, input_nodes, output_nodes)
         nodes, initializers = _fuse_constant_nodes(
             nodes,
             initializers,
             data_shapes,
-            {output.name for output in output_nodes},
+            graph_output_names,
         )
         data_shapes = None  # invalidated by mutation above
 

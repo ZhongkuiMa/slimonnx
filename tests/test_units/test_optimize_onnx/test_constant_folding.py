@@ -650,6 +650,23 @@ class TestFuseConstantNodes:
         # Add node should be removed since inputs are constants
         assert all(node.op_type != "Add" for node in new_nodes)
 
+    def test_gather_uses_constant_index_chain_before_shape_inference(self):
+        x = create_tensor_value_info("X", "float32", [4])
+        y = create_tensor_value_info("Y", "float32", [1])
+        a = create_initializer("a", [2**54 - 1], dtype="int64")
+        b = create_initializer("b", [2**53], dtype="int64")
+        nodes = [
+            helper.make_node("Div", ["a", "b"], ["q"]),
+            helper.make_node("Add", ["q", "q"], ["index"]),
+            helper.make_node("Gather", ["X", "index"], ["Y"], axis=0),
+        ]
+        model = create_minimal_onnx_model(nodes, [x], [y], [a, b])
+        optimized = optimize_onnx(model, constant_folding=True, has_batch_dim=False)
+
+        assert [n.op_type for n in optimized.graph.node] == ["Gather"]
+        output = run_onnx_model(optimized, {"X": np.array([3, 5, 7, 11], dtype=np.float32)})[0]
+        assert output.tolist() == [7.0]
+
     def test_removes_sqrt_node_on_constant_input(self):
         """Fold a unary Sqrt while preserving its floating dtype and value."""
         source = create_initializer("source", np.array([0.0, 4.0, 9.0], dtype=np.float32))

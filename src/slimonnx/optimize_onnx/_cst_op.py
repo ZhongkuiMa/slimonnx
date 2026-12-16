@@ -1,7 +1,7 @@
 """Fuse constant-input operations by pre-computing results."""
 
 __docformat__ = "restructuredtext"
-__all__ = ["_fuse_constant_nodes", "evaluate_binary_arithmetic"]
+__all__ = ["_fold_static_arithmetic", "_fuse_constant_nodes", "evaluate_binary_arithmetic"]
 
 from typing import cast
 
@@ -13,6 +13,7 @@ from slimonnx.optimize_onnx._constants import ONNX_DTYPE_TO_NUMPY
 from slimonnx.optimize_onnx._onnx_attrs import get_onnx_attrs
 
 _ConstantValue = np.ndarray | TensorProto
+_BINARY_OPS = frozenset({"Add", "Sub", "Mul", "Div", "MatMul", "Pow"})
 
 
 def _ensure_shape_is_list(shape: int | list[int]) -> list[int]:
@@ -271,6 +272,25 @@ def evaluate_binary_arithmetic(node: NodeProto, initializers: dict[str, TensorPr
     raise ValueError(f"Unsupported binary arithmetic operation: {op_type}")
 
 
+def _fold_static_arithmetic(
+    nodes: list[NodeProto], initializers: dict[str, TensorProto]
+) -> list[NodeProto]:
+    """Resolve initializer-only arithmetic needed as controls by shape inference."""
+    remaining = []
+    for node in nodes:
+        if (
+            node.domain in ("", "ai.onnx")
+            and node.op_type in _BINARY_OPS
+            and len(node.output) == 1
+            and all(name in initializers for name in node.input)
+        ):
+            value = evaluate_binary_arithmetic(node, initializers)
+            initializers[node.output[0]] = onnx.numpy_helper.from_array(value, node.output[0])
+        else:
+            remaining.append(node)
+    return remaining
+
+
 def _can_fold_node(
     node: NodeProto, initializers: dict[str, TensorProto], nodes_to_delete: list[str]
 ) -> bool:
@@ -394,7 +414,7 @@ def _execute_elementwise_ops(
             return -tensor
         return cast(np.ndarray, np.sqrt(tensor))
 
-    if op_type in {"Add", "Sub", "Mul", "Div", "MatMul", "Pow"}:
+    if op_type in _BINARY_OPS:
         return evaluate_binary_arithmetic(node, initializers)
 
     return None
