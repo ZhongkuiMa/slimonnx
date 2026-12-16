@@ -14,6 +14,7 @@ __all__ = [
     "__version__",
     "all_optimizations",
     "check_gemm_scales",
+    "evaluate_binary_arithmetic",
     "get_preset",
 ]
 
@@ -23,6 +24,7 @@ from importlib.metadata import version as _pkg_version
 from slimonnx._configs import AnalysisConfig, OptimizationConfig, ValidationConfig
 from slimonnx._presets import all_optimizations, get_preset
 from slimonnx._slimonnx import SlimONNX
+from slimonnx.optimize_onnx._cst_op import evaluate_binary_arithmetic
 from slimonnx.optimize_onnx._gemm import InexactGemmError, check_gemm_scales
 from slimonnx.preprocess._version_converter import _SLIMONNX_VERSION
 

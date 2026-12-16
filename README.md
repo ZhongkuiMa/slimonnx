@@ -87,6 +87,7 @@ normalization, and topological reordering.
 | `SlimONNX.validate_outputs(original_path, optimized_path, validation)` | Compare numerical outputs |
 | `SlimONNX.preprocess(onnx_path, target_opset, ...)` | Load, convert opset, and shape-infer a model |
 | `check_gemm_scales(nodes, initializers)` | Check Gemm scaling before normalization and raise `InexactGemmError` if exactness cannot be certified |
+| `evaluate_binary_arithmetic(node, initializers)` | Evaluate static Add, Sub, Mul, Div, MatMul or Pow operands, rejecting undefined integer quotients |
 | `get_preset(benchmark_name, model_name)` | Get pre-tuned `OptimizationConfig` for a VNN-COMP benchmark |
 | `all_optimizations(has_batch_dim)` | Get `OptimizationConfig` with all flags enabled |
 

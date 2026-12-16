@@ -11,11 +11,11 @@ import onnx
 import pytest
 from onnx import TensorProto, helper
 
+from slimonnx import evaluate_binary_arithmetic
 from slimonnx.optimize_onnx import optimize_onnx
 from slimonnx.optimize_onnx._cst_op import (
     _can_fold_node,
     _execute_aggregation_ops,
-    _execute_binary_arithmetic,
     _execute_elementwise_ops,
     _execute_generation_ops,
     _execute_range,
@@ -122,7 +122,7 @@ class TestExecuteReduceSum:
 
 
 class TestExecuteBinaryArithmetic:
-    """Test _execute_binary_arithmetic function."""
+    """Test evaluate_binary_arithmetic function."""
 
     @pytest.mark.parametrize(
         ("op", "a_val", "b_val", "expected"),
@@ -158,7 +158,7 @@ class TestExecuteBinaryArithmetic:
         node = helper.make_node(op, inputs=["a", "b"], outputs=["Y"])
         initializers = {"a": a, "b": b}
 
-        result = _execute_binary_arithmetic(node, initializers)
+        result = evaluate_binary_arithmetic(node, initializers)
         assert np.array_equal(result, expected)
 
     @pytest.mark.parametrize(
@@ -183,11 +183,22 @@ class TestExecuteBinaryArithmetic:
         node = helper.make_node("Div", inputs=["a", "b"], outputs=["Y"])
         initializers = {"a": a, "b": b}
 
-        result = _execute_binary_arithmetic(node, initializers)
+        result = evaluate_binary_arithmetic(node, initializers)
         if dtype_name == "float":
             assert np.allclose(result, expected)
         else:
             assert np.array_equal(result, expected)
+
+    @pytest.mark.parametrize(("a", "b"), [(1, 0), (-(2**63), -1)])
+    def test_invalid_integer_division_cannot_emit_a_folded_initializer(self, a, b):
+        operands = {
+            name: create_initializer(name, [value], dtype="int64")
+            for name, value in (("a", a), ("b", b))
+        }
+        node = helper.make_node("Div", ["a", "b"], ["quotient"])
+        with pytest.raises(ValueError, match="invalid integer division"):
+            _fuse_constant_nodes([node], operands, {}, {"quotient"})
+        assert "quotient" not in operands
 
     def test_integer_division_truncates_toward_zero(self):
         """Negative integer quotients follow ONNX, not floor division."""
@@ -199,7 +210,7 @@ class TestExecuteBinaryArithmetic:
         b = create_initializer("b", np.array([2, 2, -2, -2, 3, -3], dtype=np.int64), dtype="int64")
         node = helper.make_node("Div", inputs=["a", "b"], outputs=["Y"])
 
-        result = _execute_binary_arithmetic(node, {"a": a, "b": b})
+        result = evaluate_binary_arithmetic(node, {"a": a, "b": b})
 
         assert result.dtype == np.int64
         assert np.array_equal(
@@ -239,7 +250,7 @@ class TestExecuteBinaryArithmetic:
         node = helper.make_node(op_name, inputs=["a", "b"], outputs=["Y"])
         initializers = {"a": a, "b": b}
 
-        result = _execute_binary_arithmetic(node, initializers)
+        result = evaluate_binary_arithmetic(node, initializers)
         assert np.allclose(result, expected_val)
 
 

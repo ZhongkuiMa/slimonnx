@@ -1,7 +1,7 @@
 """Fuse constant-input operations by pre-computing results."""
 
 __docformat__ = "restructuredtext"
-__all__ = ["_fuse_constant_nodes"]
+__all__ = ["_fuse_constant_nodes", "evaluate_binary_arithmetic"]
 
 from typing import cast
 
@@ -228,44 +228,47 @@ def _execute_concat(
     return cast(np.ndarray, np.concatenate(tensor_list, axis=axis))
 
 
-def _execute_binary_arithmetic(node: NodeProto, initializers: dict[str, TensorProto]) -> np.ndarray:
-    """Execute binary arithmetic operations.
+def evaluate_binary_arithmetic(node: NodeProto, initializers: dict[str, TensorProto]) -> np.ndarray:
+    """Evaluate Add, Sub, Mul, Div, MatMul or Pow on static ONNX operands.
 
-    :param node: Node to execute.
-
-    :param initializers: Dictionary of initializers.
-
-    :return: Computed value
+    :param node: Binary arithmetic node with two named inputs.
+    :param initializers: Initializers containing both input tensors.
+    :return: Result array in the ONNX output dtype.
+    :raises ValueError: If the operation, operand types or integer quotient are invalid.
     """
+    if len(node.input) != 2 or not all(node.input):
+        raise ValueError(f"{node.op_type} requires two named operands")
     tensor1 = onnx.numpy_helper.to_array(initializers[node.input[0]])
     tensor2 = onnx.numpy_helper.to_array(initializers[node.input[1]])
     op_type = node.op_type
 
+    if op_type != "Pow" and tensor1.dtype != tensor2.dtype:
+        raise ValueError(f"{op_type} node {node.output[0]!r} requires matching operand types.")
     if op_type == "Add":
-        return cast(np.ndarray, tensor1 + tensor2)
+        return np.asarray(tensor1 + tensor2)
     if op_type == "Sub":
-        return cast(np.ndarray, tensor1 - tensor2)
+        return np.asarray(tensor1 - tensor2)
     if op_type == "Mul":
-        return cast(np.ndarray, tensor1 * tensor2)
+        return np.asarray(tensor1 * tensor2)
     if op_type == "Div":
-        if np.issubdtype(tensor1.dtype, np.integer) and np.issubdtype(tensor2.dtype, np.integer):
-            # ONNX integer division truncates toward zero.  ``//`` is not an
-            # equivalent implementation for negative operands because NumPy
-            # floors the quotient instead. Keep the calculation integral so
-            # int64 values above the exact float range do not lose precision.
-            quotient = np.floor_divide(tensor1, tensor2)
-            if np.issubdtype(tensor1.dtype, np.signedinteger):
-                remainder = np.remainder(tensor1, tensor2)
-                opposite_signs = np.not_equal(tensor1 < 0, tensor2 < 0)
-                quotient = quotient + np.logical_and(remainder != 0, opposite_signs)
-            return cast(np.ndarray, quotient.astype(tensor1.dtype, copy=False))
-        return cast(np.ndarray, tensor1 / tensor2)
+        if not np.issubdtype(tensor1.dtype, np.integer):
+            return np.asarray(tensor1 / tensor2)
+        # ONNX truncates toward zero. Correct negative non-integral floor
+        # quotients without casting to float or negating the minimum integer.
+        try:
+            with np.errstate(divide="raise", over="raise", invalid="raise"):
+                quotient, remainder = np.divmod(tensor1, tensor2)
+        except FloatingPointError as exc:
+            raise ValueError(
+                f"Div node {node.output[0]!r} has invalid integer division: {exc}"
+            ) from exc
+        return np.asarray(quotient + ((quotient < 0) & (remainder != 0)))
     if op_type == "MatMul":
-        return cast(np.ndarray, np.matmul(tensor1, tensor2))
+        return np.asarray(np.matmul(tensor1, tensor2))
     if op_type == "Pow":
         # ONNX Pow returns the base type whatever the exponent type.
-        return cast(np.ndarray, np.power(tensor1, tensor2).astype(tensor1.dtype, copy=False))
-    raise ValueError(f"_execute_binary_arithmetic called with unsupported op_type: {op_type}")
+        return np.asarray(np.power(tensor1, tensor2), dtype=tensor1.dtype)
+    raise ValueError(f"Unsupported binary arithmetic operation: {op_type}")
 
 
 def _can_fold_node(
@@ -392,7 +395,7 @@ def _execute_elementwise_ops(
         return cast(np.ndarray, np.sqrt(tensor))
 
     if op_type in {"Add", "Sub", "Mul", "Div", "MatMul", "Pow"}:
-        return _execute_binary_arithmetic(node, initializers)
+        return evaluate_binary_arithmetic(node, initializers)
 
     return None
 

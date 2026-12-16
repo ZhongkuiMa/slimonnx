@@ -23,6 +23,7 @@ def test_public_api_is_exact() -> None:
         "__version__",
         "all_optimizations",
         "check_gemm_scales",
+        "evaluate_binary_arithmetic",
         "get_preset",
     ]
 
