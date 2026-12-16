@@ -3,6 +3,8 @@
 __docformat__ = "restructuredtext"
 __all__ = ["_simplify_gemm"]
 
+import math
+
 import numpy as np
 import onnx.numpy_helper
 from onnx import NodeProto, TensorProto
@@ -25,6 +27,33 @@ def _scale_initializer(array: np.ndarray, scale: float) -> np.ndarray:
     return (array * scale).astype(array.dtype, copy=False)
 
 
+def _has_exact_product(array: np.ndarray, scale: float) -> bool:
+    """Compare the normalized tensor with the exact dyadic product."""
+    if array.dtype not in (np.float16, np.float32, np.float64) or not math.isfinite(scale):
+        return False
+    stored = _scale_initializer(array, scale)
+    if not np.isfinite(stored).all():
+        return False
+    if array.dtype != np.float64:
+        # Two binary32 significands and their exponent range fit in binary64.
+        return np.array_equal(array.astype(np.float64) * scale, stored)
+    if scale == 0:
+        return True
+    if math.frexp(abs(scale))[0] == 0.5:
+        # Powers of two only shift the exponent. Check subnormal loss by inversion.
+        return np.array_equal(stored / scale, array)
+
+    # A rounded product divided back by a non-power of two can round to the
+    # original operand. Compare integer ratios instead, stopping at the first loss.
+    numerator, denominator = scale.as_integer_ratio()
+    for before, after in zip(array.flat, stored.flat, strict=True):
+        a, b = float(before).as_integer_ratio()
+        c, d = float(after).as_integer_ratio()
+        if a * numerator * d != c * denominator * b:
+            return False
+    return True
+
+
 def check_gemm_scales(nodes: list[NodeProto], initializers: dict[str, TensorProto]) -> None:
     """Check that folding Gemm scales into initializers preserves their values exactly.
 
@@ -43,23 +72,15 @@ def check_gemm_scales(nodes: list[NodeProto], initializers: dict[str, TensorProt
             if scale == 1 or index >= len(node.input) or not node.input[index]:
                 continue
             tensor = initializers.get(node.input[index])
-            if tensor is not None:
-                array = onnx.numpy_helper.to_array(tensor)
-                # ONNX FLOAT attributes times binary32 values fit binary64 exactly.
-                if array.dtype in (np.float16, np.float32):
-                    try:
-                        with np.errstate(over="raise", under="raise", invalid="raise"):
-                            exact = array.astype(np.float64) * scale
-                            stored = _scale_initializer(array, scale)
-                    except FloatingPointError as exc:
-                        raise InexactGemmError(
-                            f"Cannot certify Gemm {node.name!r} {key} scaling"
-                        ) from exc
-                    if np.isfinite(exact).all() and np.array_equal(exact, stored):
-                        continue
-                elif array.dtype == np.float64 and scale in (-1, 0):
-                    continue
-            raise InexactGemmError(f"Cannot certify Gemm {node.name!r} {key} scaling")
+            error = f"Cannot certify Gemm {node.name or node.output[0]!r} {key} scaling"
+            if tensor is None:
+                raise InexactGemmError(error)
+            try:
+                with np.errstate(over="raise", under="raise", invalid="raise"):
+                    if not _has_exact_product(onnx.numpy_helper.to_array(tensor), scale):
+                        raise InexactGemmError(error)
+            except FloatingPointError as exc:
+                raise InexactGemmError(error) from exc
 
 
 def _normalize_gemm_matrix_input(

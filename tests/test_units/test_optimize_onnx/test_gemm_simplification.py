@@ -69,6 +69,29 @@ def test_alpha_check_follows_the_first_static_matrix():
     assert [numpy_helper.to_array(tensors[k]).item() for k in normalized.input] == [4097, 4097]
 
 
+@pytest.mark.parametrize(
+    ("value", "alpha", "expected"),
+    [(1.5, 3.0, 4.5), (2.0**-1022, 0.5, 2.0**-1023), (0.25, -2.0, -0.5)],
+)
+def test_exact_double_products_survive_normalization(value, alpha, expected):
+    node = helper.make_node("Gemm", ["X", "W"], ["Y"], alpha=alpha)
+    tensors = {"W": numpy_helper.from_array(np.array([[value]], dtype=np.float64), "W")}
+    check_gemm_scales([node], tensors)
+    (normalized,) = _simplify_gemm([node], tensors)
+    assert numpy_helper.to_array(tensors[normalized.input[1]]).item() == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "alpha"),
+    [(1.0 + 2.0**-52, 3.0), (2.0**-1074, 0.5), (2.0**1023, 2.0), (np.inf, -1.0)],
+)
+def test_double_products_must_be_exact_and_finite(value, alpha):
+    node = helper.make_node("Gemm", ["X", "W"], ["Y"], alpha=alpha)
+    tensors = {"W": numpy_helper.from_array(np.array([[value]], dtype=np.float64), "W")}
+    with pytest.raises(InexactGemmError, match="alpha"):
+        check_gemm_scales([node], tensors)
+
+
 class TestNormalizeGemmMatrixInput:
     """Test _normalize_gemm_matrix_input function."""
 
