@@ -16,6 +16,15 @@ class InexactGemmError(ValueError):
     """An initializer would change the real affine map after scaling."""
 
 
+def _scale_initializer(array: np.ndarray, scale: float) -> np.ndarray:
+    """Multiply before rounding back to the initializer dtype."""
+    # NumPy can narrow a Python scalar to float16 before multiplying.
+    # An ONNX FLOAT attribute needs at least float32 even for a half tensor.
+    if array.dtype == np.float16:
+        return np.multiply(array, scale, dtype=np.float64).astype(array.dtype)
+    return (array * scale).astype(array.dtype, copy=False)
+
+
 def check_gemm_scales(nodes: list[NodeProto], initializers: dict[str, TensorProto]) -> None:
     """Check that folding Gemm scales into initializers preserves their values exactly.
 
@@ -36,10 +45,15 @@ def check_gemm_scales(nodes: list[NodeProto], initializers: dict[str, TensorProt
                 array = onnx.numpy_helper.to_array(tensor)
                 # ONNX FLOAT attributes times binary32 values fit binary64 exactly.
                 if array.dtype in (np.float16, np.float32):
-                    exact = array.astype(np.float64) * scale
-                    if np.isfinite(exact).all() and np.array_equal(
-                        exact, exact.astype(array.dtype)
-                    ):
+                    try:
+                        with np.errstate(over="raise", under="raise", invalid="raise"):
+                            exact = array.astype(np.float64) * scale
+                            stored = _scale_initializer(array, scale)
+                    except FloatingPointError as exc:
+                        raise InexactGemmError(
+                            f"Cannot certify Gemm {node.name!r} {key} scaling"
+                        ) from exc
+                    if np.isfinite(exact).all() and np.array_equal(exact, stored):
                         continue
                 elif array.dtype == np.float64 and scale in (-1, 0):
                     continue
@@ -80,8 +94,7 @@ def _normalize_gemm_matrix_input(
         array = array.copy().T
 
     if scale != 1.0:
-        # Keep the tensor dtype: a 0-d float32 times a Python float is float64.
-        array = (array * scale).astype(array.dtype, copy=False)
+        array = _scale_initializer(array, scale)
         scale = 1.0
 
     used_names = set(initializers) if used_names is None else used_names
@@ -118,7 +131,7 @@ def _normalize_gemm_bias_input(
     array = onnx.numpy_helper.to_array(initializer)
 
     if beta != 1.0:
-        array = (array * beta).astype(array.dtype, copy=False)
+        array = _scale_initializer(array, beta)
         beta = 1.0
 
     used_names = set(initializers) if used_names is None else used_names

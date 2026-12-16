@@ -8,8 +8,9 @@ from typing import Any
 
 import numpy as np
 import pytest
-from onnx import helper
+from onnx import helper, numpy_helper
 
+from slimonnx import InexactGemmError, check_gemm_scales
 from slimonnx.optimize_onnx._gemm import (
     _normalize_gemm_bias_input,
     _normalize_gemm_matrix_input,
@@ -23,6 +24,30 @@ from _helpers import (
     create_minimal_onnx_model,
     create_tensor_value_info,
 )
+
+
+def test_half_precision_normalization_preserves_exact_scaled_operands():
+    """ONNX scale attributes can be smaller than any nonzero half value."""
+    node = helper.make_node("Gemm", ["X", "W", "B"], ["Y"], alpha=2.0**-30, beta=2.0**-30)
+    tensors = {
+        "W": numpy_helper.from_array(np.array([[1024]], dtype=np.float16), "W"),
+        "B": numpy_helper.from_array(np.array([-2048], dtype=np.float16), "B"),
+    }
+    check_gemm_scales([node], tensors)
+    (normalized,) = _simplify_gemm([node], tensors)
+    weight, bias = (numpy_helper.to_array(tensors[name]) for name in normalized.input[1:])
+    assert weight.dtype == bias.dtype == np.float16
+    assert weight.tolist() == [[2.0**-20]]
+    assert bias.tolist() == [-(2.0**-19)]
+
+
+@pytest.mark.parametrize(("weight", "alpha"), [(3e38, 2.0), (2.0**-149, 0.5)])
+def test_unrepresentable_scales_report_gemm_error_under_strict_numpy(weight, alpha):
+    """A caller's floating-point policy cannot change the public rejection type."""
+    node = helper.make_node("Gemm", ["X", "W"], ["Y"], alpha=alpha)
+    tensors = {"W": numpy_helper.from_array(np.array([[weight]], dtype=np.float32), "W")}
+    with np.errstate(all="raise"), pytest.raises(InexactGemmError, match="alpha"):
+        check_gemm_scales([node], tensors)
 
 
 class TestNormalizeGemmMatrixInput:
