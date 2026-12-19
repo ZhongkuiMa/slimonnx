@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 import numpy as np
+import pytest
 from onnx import TensorProto, helper
 
 from slimonnx.model_validate._runtime_validator import validate_with_onnxruntime
@@ -248,22 +249,13 @@ class TestValidateWithOnnxRuntime:
                 assert len(result["output_shapes"][0]) > 0
                 assert result["output_shapes"][0][0] == batch_size
 
-    def test_validate_temp_file_cleanup(self):
-        """Test that temporary files are cleaned up."""
+    def test_validate_temp_file_cleanup(self, tmp_path, monkeypatch):
+        """Each successful validation releases its model before returning."""
         model = create_simple_model()
-
-        # Track initial temp file count
-        tmpdir = tempfile.gettempdir()
-        initial_count = len(list(Path(tmpdir).glob("*.onnx")))
-
-        # Validate model multiple times
+        monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
         for _ in range(3):
-            validate_with_onnxruntime(model)
-
-        # Check that temp files were cleaned up
-        final_count = len(list(Path(tmpdir).glob("*.onnx")))
-        # Should not accumulate temp files
-        assert final_count <= initial_count + 1  # Allow one temp file at a time
+            assert validate_with_onnxruntime(model)["can_load"] is True
+            assert not list(tmp_path.glob("*.onnx"))
 
     def test_validate_oserror_on_model_load(self):
         """Test OSError exception handling during model load (line 59)."""
@@ -310,20 +302,19 @@ class TestValidateWithOnnxRuntime:
             assert result["can_infer"] is False
             assert "Invalid value in model" in result["error"]
 
-    def test_validate_oserror_on_cleanup(self):
-        """Test OSError exception handling during temp file cleanup (lines 70-71)."""
+    def test_validate_oserror_on_cleanup(self, tmp_path):
+        """A failed unlink warns without invalidating a successful load."""
         model = create_simple_model()
-
-        # Mock Path.unlink to raise OSError during cleanup
-        with mock.patch.object(Path, "unlink") as mock_unlink:
-            mock_unlink.side_effect = OSError("Permission denied removing file")
-
-            # Should not raise exception, just print error message
-            result = validate_with_onnxruntime(model)
-
-            # Model should still be validated despite cleanup failure
+        with (
+            tempfile.TemporaryDirectory(dir=tmp_path) as scratch,
+            mock.patch.object(tempfile, "tempdir", scratch),
+            mock.patch.object(Path, "unlink", side_effect=OSError("Permission denied")),
+        ):
+            with pytest.warns(UserWarning, match="Failed to remove temp file .*Permission denied"):
+                result = validate_with_onnxruntime(model)
             assert result["can_load"] is True
-            # Cleanup failure should not prevent loading
+            assert len(list(Path(scratch).glob("*.onnx"))) == 1
+        assert not Path(scratch).exists()
 
     def test_validate_error_dict_structure_on_load_failure(self):
         """Test error dictionary structure when model loading fails."""
