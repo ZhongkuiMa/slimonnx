@@ -141,7 +141,7 @@ def _load_precomputed_data(data_file: Path) -> list[np.ndarray]:
                             inputs_list.extend(bound_data["inputs"])
 
         return inputs_list
-    except (OSError, KeyError, ValueError):
+    except OSError, KeyError, ValueError:
         return []
 
 
@@ -278,7 +278,7 @@ def _load_from_vnnlib_data(
 
                 arr = _reshape_array_to_input_dims(arr, input_dims)
                 inputs_list.append(arr)
-            except (OSError, KeyError, ValueError, IndexError):
+            except OSError, KeyError, ValueError, IndexError:
                 continue
 
     return inputs_list

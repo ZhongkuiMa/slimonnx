@@ -1,6 +1,6 @@
 # SlimONNX
 
-[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
+[![Python 3.14+](https://img.shields.io/badge/python-3.14+-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Build Status](https://github.com/ZhongkuiMa/slimonnx/actions/workflows/unit-tests.yml/badge.svg)](https://github.com/ZhongkuiMa/slimonnx/actions/workflows/unit-tests.yml)
 [![codecov](https://codecov.io/gh/ZhongkuiMa/slimonnx/branch/main/graph/badge.svg)](https://codecov.io/gh/ZhongkuiMa/slimonnx)
@@ -17,7 +17,7 @@ cd slimonnx
 pip install -e ".[dev]"
 ```
 
-Requirements: Python 3.11+, onnx, onnxruntime, numpy, shapeonnx
+Requirements: Python 3.14+, onnx, onnxruntime, numpy, shapeonnx
 
 ## Quick Start
 

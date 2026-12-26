@@ -206,7 +206,9 @@ def _execute_reduce_sum(node: NodeProto, initializers: dict[str, TensorProto]) -
     else:
         axes = np.asarray(attrs.get("axes") or (), dtype=np.int64)
     axis = tuple(int(a) for a in axes) if axes.size else None
-    total = np.sum(tensor, axis=axis, keepdims=bool(attrs["keepdims"]))
+    total = (
+        np.sum(tensor, axis=axis, keepdims=True) if attrs["keepdims"] else np.sum(tensor, axis=axis)
+    )
     return cast(np.ndarray, np.asarray(total).astype(tensor.dtype, copy=False))
 
 
@@ -409,7 +411,7 @@ def _execute_elementwise_ops(
     if op_type in {"Relu", "Neg", "Sqrt"}:
         tensor = onnx.numpy_helper.to_array(initializers[node.input[0]])
         if op_type == "Relu":
-            return np.maximum(tensor, 0)
+            return np.asarray(np.maximum(tensor, 0))
         if op_type == "Neg":
             return -tensor
         return cast(np.ndarray, np.sqrt(tensor))
@@ -452,7 +454,7 @@ def _execute_type_and_logic_ops(
     if op_type == "Equal":
         tensor1 = onnx.numpy_helper.to_array(initializers[node.input[0]])
         tensor2 = onnx.numpy_helper.to_array(initializers[node.input[1]])
-        return np.equal(tensor1, tensor2)
+        return np.asarray(np.equal(tensor1, tensor2))
 
     if op_type == "Where":
         condition = onnx.numpy_helper.to_array(initializers[node.input[0]])
@@ -564,7 +566,7 @@ def _fuse_constant_nodes(
 
         try:
             value = _execute_constant_operation(node, initializers, shapes, nodes_dict)
-        except (NotImplementedError, KeyError):
+        except NotImplementedError, KeyError:
             continue
 
         if value is None:

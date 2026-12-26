@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 from onnx import TensorProto, helper
 
+from slimonnx._constants import OPSET_RUNTIME
 from slimonnx.model_validate._runtime_validator import validate_with_onnxruntime
 
 
@@ -21,7 +22,7 @@ def create_simple_model():
     node = helper.make_node("Relu", inputs=["X"], outputs=["Y"], name="relu_0")
 
     graph = helper.make_graph([node], "test_model", [X], [Y])
-    model = helper.make_model(graph)
+    model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", OPSET_RUNTIME)])
     return model
 
 
@@ -37,7 +38,7 @@ def create_model_with_weights():
     node = helper.make_node("MatMul", inputs=["X", "W"], outputs=["Y"], name="matmul_0")
 
     graph = helper.make_graph([node], "model", [X], [Y], [W])
-    model = helper.make_model(graph)
+    model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", OPSET_RUNTIME)])
     return model
 
 
@@ -171,7 +172,7 @@ class TestValidateWithOnnxRuntime:
         node2 = helper.make_node("Relu", inputs=["X"], outputs=["Z"], name="relu_1")
 
         graph = helper.make_graph([node1, node2], "model", [X], [Y, Z])
-        model = helper.make_model(graph)
+        model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", OPSET_RUNTIME)])
 
         test_inputs = {"X": np.ones((1, 3), dtype=np.float32)}
         result = validate_with_onnxruntime(model, test_inputs)
@@ -236,7 +237,7 @@ class TestValidateWithOnnxRuntime:
         node = helper.make_node("Relu", inputs=["X"], outputs=["Y"], name="relu_0")
 
         graph = helper.make_graph([node], "test_model", [X], [Y])
-        model = helper.make_model(graph)
+        model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", OPSET_RUNTIME)])
 
         # Different batch sizes should work with dynamic dimensions
         for batch_size in [1, 2, 4]:

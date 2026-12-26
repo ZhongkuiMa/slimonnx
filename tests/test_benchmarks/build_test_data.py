@@ -126,7 +126,7 @@ def _process_bounds(
             output = session.run(None, {input_name: input_array})
             lower_inputs.append(input_array)
             lower_outputs.append(output[0])
-        except (ValueError, RuntimeError, KeyError):
+        except ValueError, RuntimeError, KeyError:
             pass
 
         # Upper bounds
@@ -135,7 +135,7 @@ def _process_bounds(
             output = session.run(None, {input_name: input_array})
             upper_inputs.append(input_array)
             upper_outputs.append(output[0])
-        except (ValueError, RuntimeError, KeyError):
+        except ValueError, RuntimeError, KeyError:
             pass
 
     return lower_inputs, lower_outputs, upper_inputs, upper_outputs

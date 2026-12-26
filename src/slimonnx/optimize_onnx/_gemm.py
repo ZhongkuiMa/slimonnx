@@ -23,8 +23,10 @@ def _scale_initializer(array: np.ndarray, scale: float) -> np.ndarray:
     # NumPy can narrow a Python scalar to float16 before multiplying.
     # An ONNX FLOAT attribute needs at least float32 even for a half tensor.
     if array.dtype == np.float16:
-        return np.multiply(array, scale, dtype=np.float64).astype(array.dtype)
-    return (array * scale).astype(array.dtype, copy=False)
+        scaled = np.multiply(array, scale, dtype=np.float64)
+    else:
+        scaled = array * scale
+    return np.asarray(scaled, dtype=array.dtype)
 
 
 def _has_exact_product(array: np.ndarray, scale: float) -> bool:

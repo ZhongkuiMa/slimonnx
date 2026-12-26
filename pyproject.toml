@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=77.0.3", "wheel"]
+requires = ["setuptools>=84.2.1", "wheel>=0.48.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,7 +7,7 @@ name = "slimonnx"
 version = "2026.12.2"
 description = "ONNX model optimization and simplification utilities"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.14"
 license = "MIT"
 authors = [
     {name = "ZhongkuiMa", email = "zhongkuima0419@gmail.com"}
@@ -16,26 +16,25 @@ classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.11",
-    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 dependencies = [
-    "onnx==1.16.0",
-    "onnxruntime==1.22.0",
-    "numpy==1.26.4",
-    "shapeonnx @ git+https://github.com/ZhongkuiMa/shapeonnx.git@v2026.12.0",
+    "onnx==1.24.0",
+    "onnxruntime==1.32.0",
+    "numpy==2.5.5",
+    "shapeonnx @ git+https://github.com/ZhongkuiMa/shapeonnx.git@0329754bfa034d908155b3852b8895255c85554e",
 ]
 
 [project.optional-dependencies]
 dev = [
-    "build==1.3.0",
-    "pytest==9.0.2",
+    "build==1.6.1",
+    "pytest==9.2.0",
     "pytest-cov==7.1.0",
     "pytest-timeout==2.4.0",
-    "ruff==0.15.0",
-    "mypy==1.19.1",
-    "pre-commit==4.5.1",
+    "ruff==0.17.8",
+    "mypy==2.5.0",
+    "pre-commit==4.7.0",
 ]
 
 [tool.setuptools]
@@ -50,7 +49,7 @@ exclude = ["tests*", "docs*"]
 slimonnx = ["py.typed"]
 
 [tool.pyright]
-pythonVersion = "3.11"
+pythonVersion = "3.14"
 pythonPlatform = "Linux"
 typeCheckingMode = "basic"
 include = ["src/slimonnx"]
@@ -58,7 +57,7 @@ exclude = ["tests", "venv", ".venv", "build", "dist"]
 
 [tool.ruff]
 line-length = 100
-target-version = "py311"
+target-version = "py314"
 exclude = [
     ".git",
     "__pycache__",
@@ -104,7 +103,7 @@ docstring-quotes = "double"
 convention = "pep257"
 
 [tool.mypy]
-python_version = "3.11"
+python_version = "3.14"
 mypy_path = "src"
 warn_return_any = true
 warn_unused_configs = true
