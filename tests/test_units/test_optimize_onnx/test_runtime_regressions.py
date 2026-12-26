@@ -187,6 +187,38 @@ class TestConstantFolding:
         )
         assert _ops(_check(model, {"x": _float(2, 3)}, constant_folding=True)) == ["Add"]
 
+    @pytest.mark.parametrize("shape", [[2, 3], [0, 2], []])
+    def test_default_constant_of_shape_folds_to_float32_zero(self, shape):
+        model = _model(
+            [helper.make_node("ConstantOfShape", ["shape"], ["y"])],
+            [("x", TensorProto.FLOAT, [1])],
+            [("y", TensorProto.FLOAT, shape)],
+            [("shape", np.asarray(shape, dtype=np.int64))],
+        )
+        optimized = _check(model, {"x": _float(1)}, constant_folding=True)
+        assert not _ops(optimized)
+        (output,) = optimized.graph.initializer
+        np.testing.assert_array_equal(
+            numpy_helper.to_array(output), np.zeros(shape, np.float32), strict=True
+        )
+
+    @pytest.mark.parametrize(
+        ("start", "limit", "delta", "fold"),
+        [(10.0, 11.0, 0.1, False), (1.0, 0.0, -0.1, False), (3.0, 0.0, -0.5, True)],
+    )
+    def test_float_range_keeps_runtime_rounding(self, start, limit, delta, fold):
+        model = _model(
+            [helper.make_node("Range", ["s", "l", "d"], ["y"])],
+            [("x", TensorProto.FLOAT, [1])],
+            [("y", TensorProto.FLOAT, [round((limit - start) / delta)])],
+            [("s", np.float32(start)), ("l", np.float32(limit)), ("d", np.float32(delta))],
+        )
+        feeds = {"x": _float(1)}
+        expected = _run(model, feeds)[0]
+        optimized = _check(model, feeds, constant_folding=True)
+        np.testing.assert_array_equal(_run(optimized, feeds)[0], expected, strict=True)
+        assert _ops(optimized) == ([] if fold else ["Range"])
+
     def test_range_keeps_input_dtype(self):
         model = _model(
             [helper.make_node("Range", ["s", "l", "d"], ["y"])],

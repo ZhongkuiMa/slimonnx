@@ -182,8 +182,20 @@ def _execute_range(node: NodeProto, initializers: dict[str, TensorProto]) -> np.
     if not (start is not None and limit is not None and delta is not None):
         return None
 
-    # ONNX Range output type is the input type; numpy widens to int64/float64.
-    return np.arange(start, limit, delta).astype(start_array.dtype, copy=False)
+    dtype = start_array.dtype
+    if delta == 0 or limit_array.dtype != dtype or delta_array.dtype != dtype:
+        return None
+    if np.issubdtype(dtype, np.floating):
+        # Multiplication by the index and successive additions can round differently.
+        # Fold only when all terms fit exactly on a common binary grid.
+        if not np.isfinite([start, limit, delta]).all():
+            return None
+        ratios = [value.as_integer_ratio() for value in (start, limit, delta)]
+        scale = max(denominator for _, denominator in ratios)
+        lo, hi, step = (num * (scale // den) for num, den in ratios)
+        if max(abs(lo), abs(hi), abs(step), abs(hi - lo)) > 1 << (np.finfo(dtype).nmant + 1):
+            return None
+    return np.arange(start, limit, delta, dtype=dtype)
 
 
 def _execute_reduce_sum(node: NodeProto, initializers: dict[str, TensorProto]) -> np.ndarray:
@@ -365,8 +377,8 @@ def _execute_generation_ops(
     if op_type == "ConstantOfShape":
         shape_tensor = onnx.numpy_helper.to_array(initializers[node.input[0]])
         shape = shape_tensor.tolist() if shape_tensor.ndim > 0 else [int(shape_tensor)]
-        value = onnx.numpy_helper.to_array(node.attribute[0].t)[0]
-        return np.full(shape, value, dtype=value.dtype)
+        value = get_onnx_attrs(node, initializers)["value"]
+        return np.full(shape, value.reshape(()), dtype=value.dtype)
 
     return None
 

@@ -128,12 +128,16 @@ class TestGetAttrsConstantOfShape:
         assert "value" in result
         assert isinstance(result["value"], (int, float, np.ndarray, type(value_tensor)))
 
-    def test_raises_on_missing_value(self):
-        """Test ConstantOfShape without value (required)."""
-        node = helper.make_node("ConstantOfShape", inputs=["shape_input"], outputs=["Y"])
-        initializers: dict[str, Any] = {}
-        with pytest.raises(ValueError, match="value"):
-            get_attrs_constantofshape(node, initializers)
+    def test_missing_fill_defaults_to_float32_zero(self):
+        node = helper.make_node("ConstantOfShape", ["shape_input"], ["Y"])
+        fill = get_attrs_constantofshape(node, {})["value"]
+        np.testing.assert_array_equal(fill, np.zeros(1, dtype=np.float32), strict=True)
+
+    def test_multiple_fill_values_are_rejected(self):
+        fill = numpy_helper.from_array(np.array([1, 2]))
+        node = helper.make_node("ConstantOfShape", ["shape_input"], ["Y"], value=fill)
+        with pytest.raises(ValueError, match="one element"):
+            get_attrs_constantofshape(node, {})
 
 
 class TestGetAttrsResize:
