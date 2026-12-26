@@ -1,21 +1,9 @@
 #!/usr/bin/env python3
-"""Update baseline outputs for SlimONNX regression testing.
+"""Refresh reviewed statistics from an explicit external candidate directory.
 
-This script copies optimization statistics from results/ to baselines/ to update
-golden references for regression testing.
-
-Workflow:
-    1. Run test_slimonnx.py to generate results/
-    2. Run this script to copy results/ -> baselines/
-    3. Run test_slimonnx_regression.py to verify
-
-Usage:
-    python update_baselines.py                     # Copy all results to baselines
-    python update_baselines.py --benchmark acasxu_2023  # Copy specific benchmark
-    python update_baselines.py --dry-run           # Show what would be copied
+Collect candidates with pytest --slimonnx-report-dir DIR. Check changes
+with python update_baselines.py --results-dir DIR --dry-run first.
 """
-
-__docformat__ = "restructuredtext"
 
 import argparse
 import shutil
@@ -124,7 +112,7 @@ def main():
     """Update baselines from results directory."""
     parser = argparse.ArgumentParser(
         description="Update baselines by copying .json stats from results/ to baselines/",
-        epilog="Example: python update_baselines.py --benchmark acasxu_2023",
+        epilog="Example: python update_baselines.py --results-dir DIR --benchmark acasxu_2023",
     )
     parser.add_argument(
         "--benchmark",
@@ -136,17 +124,24 @@ def main():
         action="store_true",
         help="Show what would be copied without making changes",
     )
+    parser.add_argument("--results-dir", type=Path, required=True)
     args = parser.parse_args()
+    if args.benchmark and (
+        Path(args.benchmark).name != args.benchmark or args.benchmark in {".", ".."}
+    ):
+        parser.error("expected a single benchmark name")
 
     # Setup paths
     test_dir = Path(__file__).parent
-    results_dir = test_dir / "results"
+    results_dir = args.results_dir.expanduser().resolve()
+    if results_dir.is_relative_to(test_dir.resolve().parents[1]):
+        parser.error("select an external candidate directory")
     baselines_dir = test_dir / "baselines"
 
     # Check results directory exists
     if not results_dir.exists():
         print(f"Error: Results directory not found: {results_dir}")
-        print("\nRun test_slimonnx.py first to generate results/")
+        print("\nUse --slimonnx-report-dir to export fresh candidates.")
         return 1
 
     # Create baselines directory if missing

@@ -10,23 +10,25 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent))
 
 
-@pytest.fixture(scope="session")
-def baselines_dir():
-    """Baselines directory for storing regression test data.
-
-    :return: Path to baselines directory (created if needed)
-    """
-    path = Path(__file__).parent / "baselines"
-    path.mkdir(parents=True, exist_ok=True)
-    return path
+def pytest_addoption(parser: pytest.Parser) -> None:
+    """Export statistics only on request, leaving generated models private."""
+    parser.addoption("--slimonnx-report-dir", type=Path, help="Fresh external stats directory")
 
 
 @pytest.fixture(scope="session")
-def results_dir():
-    """Results directory for generated models.
+def baselines_dir() -> Path:
+    """Look up committed goldens without modifying the repository."""
+    return Path(__file__).parent / "test_benchmarks/baselines"
 
-    :return: Path to results directory (created if needed)
-    """
-    path = Path(__file__).parent / "results"
-    path.mkdir(parents=True, exist_ok=True)
-    return path
+
+@pytest.fixture(scope="session")
+def results_dir(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Collect review candidates separately from the optimized networks."""
+    chosen = request.config.getoption("--slimonnx-report-dir")
+    if chosen is None:
+        return tmp_path_factory.mktemp("slimonnx-stats")
+    output = chosen.expanduser().resolve()
+    if output.is_relative_to(Path(__file__).resolve().parents[1]):
+        raise ValueError("choose a fresh report directory outside the checkout")
+    output.mkdir(mode=0o700, parents=True)
+    return output

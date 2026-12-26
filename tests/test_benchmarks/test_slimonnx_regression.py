@@ -4,7 +4,7 @@ This module provides regression tests that:
 1. Verify current results match stored baselines
 2. Track I/O consistency over time
 
-To update baselines, run update_baselines.py after generating results with test_slimonnx.py.
+Export fresh stats with --slimonnx-report-dir before a deliberate baseline update.
 """
 
 __docformat__ = "restructuredtext"
@@ -96,44 +96,14 @@ def compare_optimization_stats(current: dict, baseline: dict) -> list[str]:
 
 
 @pytest.mark.parametrize("model_path", get_benchmark_models())
-def test_verify_baseline(model_path, baselines_dir):
-    """Verify current results match stored baseline.
-
-    Compares results/{benchmark}/{model}.json vs baselines/{benchmark}/{model}.json
-
-    :param model_path: Path to ONNX model file.
-
-    :param baselines_dir: Directory containing baselines.
-
-    """
-    test_dir = Path(__file__).parent
-    results_dir = test_dir / "results"
-
-    # Get paths
-    model_path_obj = Path(model_path)
-    benchmark_name = get_model_benchmark_name(model_path_obj)
-    model_stem = model_path_obj.stem
-
-    baseline_path = baselines_dir / benchmark_name / f"{model_stem}.json"
-    results_path = results_dir / benchmark_name / f"{model_stem}.json"
-
-    # Skip if no baseline exists yet
-    if not baseline_path.exists():
-        pytest.skip(f"No baseline for {model_stem}")
-
-    # Skip if no results exist yet (need to run test_slimonnx.py first)
-    if not results_path.exists():
-        pytest.skip(f"No results for {model_stem} - run test_slimonnx.py first")
-
-    # Load baseline
-    with baseline_path.open() as f:
-        baseline_data = json.load(f)
-    baseline_stats = baseline_data["optimization_stats"]
-
-    # Load current results
-    with results_path.open() as f:
-        results_data = json.load(f)
-    current_stats = results_data["optimization_stats"]
+def test_verify_baseline(model_path, baselines_dir, tmp_path):
+    """Compare freshly computed node statistics with the committed fixture."""
+    path = get_baseline_path(model_path, baselines_dir)
+    baseline = load_baseline(path)
+    if baseline is None:
+        pytest.skip(f"No reviewed baseline for {Path(model_path).name}")
+    baseline_stats = baseline["optimization_stats"]
+    _, current_stats = optimize_model_with_slimonnx(model_path, tmp_path)
 
     # Compare with baseline
     differences = compare_optimization_stats(current_stats, baseline_stats)
@@ -148,7 +118,7 @@ def test_verify_baseline(model_path, baselines_dir):
 
 
 @pytest.mark.parametrize("model_path", get_benchmark_models())
-def test_io_consistency(model_path):
+def test_io_consistency(model_path, tmp_path):
     """Verify optimized model produces consistent outputs.
 
     :param model_path: Path to ONNX model file.
@@ -170,7 +140,7 @@ def test_io_consistency(model_path):
     original_outputs = run_onnx_model(model_path, inputs)
 
     # Optimize with SlimONNX
-    optimized_path, _ = optimize_model_with_slimonnx(model_path)
+    optimized_path, _ = optimize_model_with_slimonnx(model_path, tmp_path)
 
     # Get optimized outputs
     optimized_outputs = run_onnx_model(optimized_path, inputs)

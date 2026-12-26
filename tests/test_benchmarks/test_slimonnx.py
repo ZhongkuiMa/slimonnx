@@ -3,7 +3,7 @@
 Tests SlimONNX optimization on VNNComp 2024 benchmarks by:
 1. Optimizing models with SlimONNX
 2. Validating I/O consistency between original and optimized models
-3. Creating/updating baselines for regression testing
+3. Collecting isolated statistics for optional baseline review
 """
 
 __docformat__ = "restructuredtext"
@@ -93,7 +93,7 @@ def compare_outputs(
     return max_diff, mean_diff
 
 
-def optimize_model_with_slimonnx(model_path: str) -> tuple[str, dict]:
+def optimize_model_with_slimonnx(model_path: str, work: Path) -> tuple[str, dict]:
     """Optimize model with SlimONNX and return results.
 
     :param model_path: Path to original ONNX model.
@@ -110,13 +110,11 @@ def optimize_model_with_slimonnx(model_path: str) -> tuple[str, dict]:
     model = load_onnx_model(model_path)
     original_node_count = len(model.graph.node)
 
-    # Save to results directory
-    test_dir = Path(__file__).parent
-    output_path = test_dir / "results" / benchmark_name / model_name
+    output_path = work / "optimized" / benchmark_name / model_name
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     # Create temporary file for optimization
-    temp_path = model_path_obj.with_suffix(".temp.onnx")
+    temp_path = work / "input.onnx"
     onnx.save(model, str(temp_path))
 
     try:
@@ -148,7 +146,9 @@ def optimize_model_with_slimonnx(model_path: str) -> tuple[str, dict]:
             temp_path.unlink()
 
 
-def save_results_stats(model_path: str, stats: dict, max_diff: float, mean_diff: float):
+def save_results_stats(
+    model_path: str, stats: dict, max_diff: float, mean_diff: float, reports: Path
+) -> None:
     """Save optimization stats to results directory.
 
     :param model_path: Path to original model.
@@ -160,8 +160,7 @@ def save_results_stats(model_path: str, stats: dict, max_diff: float, mean_diff:
     :param mean_diff: Mean difference between original and optimized outputs.
 
     """
-    test_dir = Path(__file__).parent
-    results_stats_path = test_dir / "results" / stats["benchmark"] / f"{Path(model_path).stem}.json"
+    results_stats_path = reports / stats["benchmark"] / f"{Path(model_path).stem}.json"
     results_stats_path.parent.mkdir(parents=True, exist_ok=True)
 
     stats_data = {
@@ -179,12 +178,12 @@ def save_results_stats(model_path: str, stats: dict, max_diff: float, mean_diff:
         },
     }
 
-    with results_stats_path.open("w") as f:
+    with results_stats_path.open("x") as f:
         json.dump(stats_data, f, indent=2)
 
 
 @pytest.mark.parametrize("model_path", get_benchmark_models())
-def test_slimonnx_optimization(model_path):
+def test_slimonnx_optimization(model_path, tmp_path, results_dir):
     """Test SlimONNX optimization preserves I/O behavior.
 
     Validates that optimized model produces same outputs as original
@@ -213,7 +212,7 @@ def test_slimonnx_optimization(model_path):
     original_outputs = run_onnx_model(model_path, inputs)
 
     # Optimize with SlimONNX
-    optimized_path, stats = optimize_model_with_slimonnx(model_path)
+    optimized_path, stats = optimize_model_with_slimonnx(model_path, tmp_path)
 
     # Get optimized outputs
     optimized_outputs = run_onnx_model(optimized_path, inputs)
@@ -222,7 +221,7 @@ def test_slimonnx_optimization(model_path):
     max_diff, mean_diff = compare_outputs(original_outputs, optimized_outputs)
 
     # Save results stats
-    save_results_stats(model_path, stats, max_diff, mean_diff)
+    save_results_stats(model_path, stats, max_diff, mean_diff, results_dir)
 
     # Report statistics
     print(
@@ -239,3 +238,29 @@ def test_slimonnx_optimization(model_path):
     mean_tol = 1e-4 if "collins_rul_cnn" in model_path else 1e-6
     assert max_diff < max_tol, f"Max difference {max_diff} exceeds tolerance {max_tol}"
     assert mean_diff < mean_tol, f"Mean difference {mean_diff} exceeds tolerance {mean_tol}"
+
+
+def test_optimization_keeps_external_inputs_untouched(tmp_path: Path) -> None:
+    """Use an isolated graph even when external benchmark inputs are unavailable."""
+    sample = tmp_path / "vnncomp_benchmarks/tiny/onnx/small.onnx"
+    sample.parent.mkdir(parents=True)
+    helper = onnx.helper
+    graph = helper.make_graph(
+        [helper.make_node("Relu", ["x"], ["y"])],
+        "tiny",
+        [helper.make_tensor_value_info("x", onnx.TensorProto.FLOAT, [1, 2])],
+        [helper.make_tensor_value_info("y", onnx.TensorProto.FLOAT, [1, 2])],
+    )
+    blob = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 21)]).SerializeToString()
+    sample.write_bytes(blob)
+    guard = sample.with_suffix(".temp.onnx")
+    guard.write_bytes(b"unrelated")
+    path, stats = optimize_model_with_slimonnx(str(sample), tmp_path / "scratch")
+    assert sample.read_bytes() == blob
+    assert guard.read_bytes() == b"unrelated"
+    assert Path(path).is_relative_to(tmp_path / "scratch")
+    assert stats["original_nodes"] == 1
+    assert stats["optimized_nodes"] == len(onnx.load(path).graph.node)
+    save_results_stats(str(sample), stats, 0.0, 0.0, tmp_path / "reports")
+    saved = json.loads((tmp_path / "reports/tiny/small.json").read_bytes())
+    assert saved["optimization_stats"]["optimized_nodes"] == stats["optimized_nodes"]
