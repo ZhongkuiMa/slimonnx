@@ -30,15 +30,15 @@ from slimonnx.optimize_onnx._utils import (
 # Type alias for the conv-family parameter getters: returns
 # ``(weight, bias, attrs)`` with ``remove_initializers`` controlling whether
 # the read also pops the source initializer entries.
-_LinearParamGetter = Callable[
+type _LinearParamGetter = Callable[
     [NodeProto, dict[str, TensorProto], bool],
     tuple[np.ndarray, np.ndarray, dict],
 ]
 
 
-_LinearMatchFn = Callable[[NodeProto, dict[str, TensorProto]], bool]
-_PairEligibilityFn = Callable[[NodeProto, NodeProto, dict[str, TensorProto]], bool]
-_BiasFormulaFn = Callable[
+type _LinearMatchFn = Callable[[NodeProto, dict[str, TensorProto]], bool]
+type _PairEligibilityFn = Callable[[NodeProto, NodeProto, dict[str, TensorProto]], bool]
+type _BiasFormulaFn = Callable[
     [np.ndarray, np.ndarray, np.ndarray, np.ndarray, tuple[int, ...], tuple[int, ...]],
     np.ndarray,
 ]

@@ -12,7 +12,7 @@ from onnx import NodeProto, TensorProto
 from slimonnx.optimize_onnx._constants import ONNX_DTYPE_TO_NUMPY
 from slimonnx.optimize_onnx._onnx_attrs import get_onnx_attrs
 
-_ConstantValue = np.ndarray | TensorProto
+type _ConstantValue = np.ndarray | TensorProto
 _BINARY_OPS = frozenset({"Add", "Sub", "Mul", "Div", "MatMul", "Pow"})
 
 

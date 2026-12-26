@@ -135,7 +135,7 @@ _PATTERNS = {
 }
 
 
-_DetectorEntry = tuple[str, DetectorSig, Callable[..., list[Any]]]
+type _DetectorEntry = tuple[str, DetectorSig, Callable[..., list[Any]]]
 
 
 @cache
