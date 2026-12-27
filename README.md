@@ -116,6 +116,22 @@ pytest tests/test_units/test_optimize_onnx/      # only optimization passes
 pytest tests/test_benchmarks/                    # opt-in benchmark suite
 ```
 
+## Optional benchmark data
+
+Set VNNCOMP_EXPANDED_ROOT to the read-only root of expanded categories.
+Run the following commands with a new destination in an external work
+directory. The generator uses the first property per model. It preserves
+nested model paths. Use only fixtures from a trusted local run.
+
+```bash
+python tests/test_benchmarks/build_benchmarks.py
+python tests/test_benchmarks/build_test_data.py --output-dir "$WORK/slim-data"
+export SLIMONNX_TEST_DATA_ROOT="$WORK/slim-data"
+```
+
+A configured data root must contain the requested inputs. Removing it after
+the test is safe. Unset the variable to read the old fixture layout.
+
 ## Known Limitations
 
 - Constant folding requires successful shape inference

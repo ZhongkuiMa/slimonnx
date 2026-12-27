@@ -17,8 +17,9 @@ import pytest
 from benchmark_utils import (
     find_benchmarks,
     find_models,
-    get_model_benchmark_name,
+    report_key,
 )
+from build_benchmarks import get_benchmarks_root
 from test_slimonnx import (
     compare_outputs,
     optimize_model_with_slimonnx,
@@ -29,8 +30,7 @@ from utils import load_test_inputs
 
 def get_benchmark_models():
     """Collect all models from vnncomp2024 benchmarks."""
-    test_dir = Path(__file__).parent
-    benchmarks_dir = test_dir / "vnncomp_benchmarks"
+    benchmarks_dir = get_benchmarks_root()
     benchmarks = find_benchmarks(str(benchmarks_dir))
     models = find_models(benchmarks, max_per_benchmark=20)
     return [str(m) for m in models]
@@ -45,9 +45,7 @@ def get_baseline_path(model_path: str, baselines_dir: str | Path) -> str:
 
     :return: Path to baseline JSON file
     """
-    model_path_obj = Path(model_path)
-    benchmark_name = get_model_benchmark_name(model_path_obj)
-    return str(Path(baselines_dir) / benchmark_name / f"{model_path_obj.stem}.json")
+    return str(Path(baselines_dir) / report_key(Path(model_path)))
 
 
 def load_baseline(baseline_path: str) -> dict[str, Any] | None:

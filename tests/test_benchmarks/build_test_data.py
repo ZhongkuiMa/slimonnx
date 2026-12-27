@@ -1,60 +1,33 @@
-"""Build test data efficiently from vnncomp_benchmarks symlink.
-
-Optimizations:
-- Only uses FIRST vnnlib per model (faster generation)
-- Limits to max_per_benchmark models (configurable)
-- Works with symlink structure (vnncomp_benchmarks)
-- Direct generation to data/ (no intermediate vnnlib_data)
-"""
+"""Build reference data in a new external directory from a read-only expanded corpus."""
 
 __docformat__ = "restructuredtext"
 
-import csv
-import time
+import argparse
+import shlex
+import tempfile
 from pathlib import Path
 from typing import Any, cast
 
 import numpy as np
 import onnx
 import onnxruntime as ort
+from benchmark_utils import (
+    check_destination,
+    find_benchmarks,
+    get_model_data_path,
+    read_instances_csv,
+)
+from build_benchmarks import corpus_member, get_benchmarks_root
 
 
-def get_models_and_vnnlibs(benchmark_dir: Path, max_models: int = 20):
-    """Get list of models and their first vnnlib file from instances.csv.
-
-    :param benchmark_dir: Benchmark directory path.
-
-    :param max_models: Maximum number of unique models to process.
-
-    :return: List of (onnx_path, vnnlib_path) tuples
-    """
-    instances_csv = benchmark_dir / "instances.csv"
-    if not instances_csv.exists():
-        return []
-
-    model_to_vnnlib = {}
-
-    with instances_csv.open() as f:
-        reader = csv.reader(f)
-        next(reader)  # Skip header
-
-        for row in reader:
-            if len(row) < 2:
-                continue
-
-            onnx_path = row[0].strip()
-            vnnlib_path = row[1].strip()
-
-            # Only keep FIRST vnnlib per model
-            if onnx_path not in model_to_vnnlib:
-                model_to_vnnlib[onnx_path] = vnnlib_path
-
-                if len(model_to_vnnlib) >= max_models:
-                    break
-
-    # Return as list of tuples
+def get_models_and_vnnlibs(benchmark_dir: Path, max_models: int = 20) -> list[tuple[Path, Path]]:
+    """Select the first declared property for each model."""
+    first = {}
+    for model, prop, _ in read_instances_csv(benchmark_dir):
+        first.setdefault(model, prop)
     return [
-        (benchmark_dir / onnx, benchmark_dir / vnnlib) for onnx, vnnlib in model_to_vnnlib.items()
+        (corpus_member(benchmark_dir, model), corpus_member(benchmark_dir, first[model]))
+        for model in list(first)[:max_models]
     ]
 
 
@@ -165,15 +138,14 @@ def generate_data_from_vnnlib(
         input_name, expected_shape = input_info
 
         # Convert VNNLib to numpy using torchvnnlib
-        import tempfile
-
         from torchvnnlib import TorchVNNLIB
 
         with tempfile.TemporaryDirectory() as tmpdir:
             converter = TorchVNNLIB(verbose=False, detect_fast_type=True, output_format="numpy")
-            converter.convert(str(vnnlib_path), tmpdir)
+            properties = Path(tmpdir) / "properties"
+            converter.convert(str(vnnlib_path), str(properties))
 
-            npz_files = list(Path(tmpdir).rglob("*.npz"))
+            npz_files = sorted(properties.rglob("*.npz"))
             if not npz_files:
                 return False
 
@@ -205,7 +177,8 @@ def generate_data_from_vnnlib(
                 }
 
             output_file = output_dir / f"{onnx_path.stem}.npz"
-            np.savez_compressed(output_file, **cast(dict[str, Any], results))
+            with output_file.open("xb") as stream:
+                np.savez_compressed(stream, **cast(dict[str, Any], results))
 
             return True
 
@@ -215,81 +188,51 @@ def generate_data_from_vnnlib(
 
 
 def build_test_data(
-    benchmarks_root: str = "vnncomp_benchmarks",
-    data_root: str = "data",
-    max_per_benchmark: int = 20,
-):
-    """Build test data from benchmarks.
+    benchmarks_root: Path | None, output_dir: Path, max_per_benchmark: int = 20
+) -> int:
+    """Publish only a complete fixture set, retaining the first property per model."""
+    if max_per_benchmark < 1:
+        raise ValueError("max-per-benchmark must be positive")
+    corpus = get_benchmarks_root(benchmarks_root, required=True)
+    output = check_destination(output_dir, corpus)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    count = 0
+    with tempfile.TemporaryDirectory(dir=output.parent, prefix=".slimonnx-data-") as temp:
+        stage = Path(temp) / "generated"
+        stage.mkdir(mode=0o700)
+        for category in find_benchmarks(str(corpus)):
+            for model, prop in get_models_and_vnnlibs(category, max_per_benchmark):
+                dest = get_model_data_path(model, corpus, data_root=stage)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                if dest.exists(follow_symlinks=False):
+                    raise ValueError(f"duplicate fixture output for {model}")
+                if not generate_data_from_vnnlib(model, prop, dest.parent) or not dest.is_file():
+                    raise ValueError(f"could not generate test data for {model}")
+                count += 1
+        if not count:
+            raise ValueError(f"no models found in {corpus}")
+        if output.exists(follow_symlinks=False):
+            raise FileExistsError(output)
+        stage.rename(output)
+    return count
 
-    :param benchmarks_root: Root directory with benchmarks (symlink).
 
-    :param data_root: Output directory for test data.
-
-    :param max_per_benchmark: Maximum models per benchmark.
-
-    """
-    benchmarks_path = Path(benchmarks_root)
-    data_path = Path(data_root)
-
-    if not benchmarks_path.exists():
-        print(f"Error: {benchmarks_root} not found")
-        return
-
-    # Create data directory
-    data_path.mkdir(exist_ok=True)
-
-    # Get all benchmark directories
-    benchmark_dirs = sorted(
-        [d for d in benchmarks_path.iterdir() if d.is_dir() and not d.name.startswith(".")]
+def main() -> None:
+    """Generate optional test data and print the corresponding reader setting."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--benchmarks-root", type=Path)
+    parser.add_argument("--output-dir", required=True, type=Path)
+    parser.add_argument("--max-per-benchmark", type=int, default=20)
+    args = parser.parse_args()
+    try:
+        count = build_test_data(args.benchmarks_root, args.output_dir, args.max_per_benchmark)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+    print(f"Generated {count} model fixtures")
+    print(
+        f"export SLIMONNX_TEST_DATA_ROOT={shlex.quote(str(args.output_dir.expanduser().resolve()))}"
     )
-
-    print(f"Building test data from {len(benchmark_dirs)} benchmarks")
-    print(f"Max {max_per_benchmark} models per benchmark")
-    print("Using FIRST vnnlib per model only")
-    print("=" * 70)
-
-    total_models = 0
-    total_success = 0
-    start_time = time.perf_counter()
-
-    for benchmark_dir in benchmark_dirs:
-        benchmark_name = benchmark_dir.name
-
-        # Get models and vnnlibs
-        model_vnnlib_pairs = get_models_and_vnnlibs(benchmark_dir, max_per_benchmark)
-
-        if not model_vnnlib_pairs:
-            continue
-
-        # Create output directory
-        output_dir = data_path / benchmark_name
-        output_dir.mkdir(exist_ok=True)
-
-        success = 0
-        for onnx_path, vnnlib_path in model_vnnlib_pairs:
-            total_models += 1
-
-            if generate_data_from_vnnlib(onnx_path, vnnlib_path, output_dir):
-                success += 1
-                total_success += 1
-
-        print(f"[{benchmark_name}] Processed {success}/{len(model_vnnlib_pairs)} models")
-
-    elapsed = time.perf_counter() - start_time
-
-    print("=" * 70)
-    print(f"Total: {total_success}/{total_models} models processed")
-    print(f"Time: {elapsed:.1f}s")
-    print(f"\nData directory: {data_path.absolute()}")
-    print(f"Size: {sum(f.stat().st_size for f in data_path.rglob('*.npz')) / 1024 / 1024:.1f} MB")
 
 
 if __name__ == "__main__":
-    import sys
-
-    max_models = 20
-    if len(sys.argv) > 1:
-        max_models = int(sys.argv[1])
-
-    print(f"\nBuilding test data with max_per_benchmark={max_models}")
-    build_test_data(max_per_benchmark=max_models)
+    main()

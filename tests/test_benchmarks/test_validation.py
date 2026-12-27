@@ -17,6 +17,7 @@ from benchmark_utils import (
     find_onnx_files_from_instances,
     get_benchmark_name,
 )
+from build_benchmarks import get_benchmarks_root
 from utils import has_batch_dim
 
 from slimonnx import OptimizationConfig
@@ -306,7 +307,7 @@ def run_all_validation(benchmark_dir: str = "benchmarks", max_per_benchmark: int
 
 def test_preprocess_benchmarks() -> None:
     """Pytest: Test preprocessing on all benchmark models."""
-    benchmark_dir = Path(__file__).parent / "vnncomp_benchmarks"
+    benchmark_dir = get_benchmarks_root()
     if not benchmark_dir.exists():
         pytest.skip(f"Benchmark directory not found: {benchmark_dir}")
 
@@ -317,7 +318,7 @@ def test_preprocess_benchmarks() -> None:
 
 def test_validation_benchmarks() -> None:
     """Pytest: Test validation on all benchmark models."""
-    benchmark_dir = Path(__file__).parent / "vnncomp_benchmarks"
+    benchmark_dir = get_benchmarks_root()
     if not benchmark_dir.exists():
         pytest.skip(f"Benchmark directory not found: {benchmark_dir}")
 

@@ -2,12 +2,13 @@
 
 __docformat__ = "restructuredtext"
 
+import os
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import onnx
-from benchmark_utils import get_benchmark_dir
+from benchmark_utils import get_benchmark_dir, get_model_data_path
 
 
 def load_onnx_model(onnx_path: str) -> onnx.ModelProto:
@@ -303,26 +304,20 @@ def load_test_inputs(
     :raises FileNotFoundError: If no test data is available.
 
     """
-    if data_dir is None:
-        data_dir_path = Path(__file__).parent / "data"
-    else:
-        data_dir_path = Path(data_dir)
-
     try:
         benchmark_dir = get_benchmark_dir(onnx_path, benchmarks_dir)
     except FileNotFoundError as error:
         raise FileNotFoundError(f"Cannot load test inputs: {error}") from error
 
-    model_name = Path(onnx_path).stem
-
-    # Try pre-computed data first from standalone data/ directory
-    from benchmark_utils import get_model_benchmark_name
-
-    benchmark_name = get_model_benchmark_name(Path(onnx_path), benchmarks_dir)
-    data_file = data_dir_path / benchmark_name / f"{model_name}.npz"
+    data_file = get_model_data_path(
+        Path(onnx_path), benchmark_dir.parent, data_root=Path(data_dir) if data_dir else None
+    )
     precomputed_inputs = _load_precomputed_data(data_file)
     if precomputed_inputs:
         return precomputed_inputs
+
+    if data_dir or os.environ.get("SLIMONNX_TEST_DATA_ROOT"):
+        raise ValueError(f"invalid configured test inputs: {data_file}")
 
     # Fallback to vnnlib_data
     onnx_rel_path = str(Path(onnx_path).relative_to(benchmark_dir)).replace("\\", "/")

@@ -74,9 +74,18 @@ def update_benchmark(
     success = 0
     total = 0
 
-    for result_json in sorted(result_bench_dir.glob("*.json")):
+    if result_bench_dir.is_symlink() or baselines_dir.is_symlink():
+        raise ValueError(f"redirected baseline or candidate directory: {benchmark_name}")
+    for result_json in sorted(result_bench_dir.rglob("*.json")):
         total += 1
-        baseline_json = baseline_bench_dir / result_json.name
+        relative = result_json.relative_to(result_bench_dir)
+        baseline_json = baseline_bench_dir / relative
+        if (
+            result_json.is_symlink()
+            or baseline_json.resolve() != baselines_dir.resolve() / benchmark_name / relative
+            or (baseline_json.exists() and baseline_json.stat().st_nlink != 1)
+        ):
+            raise ValueError(f"redirected report: {relative}")
         copied, _ = copy_baseline(result_json, baseline_json, dry_run)
         if copied:
             success += 1

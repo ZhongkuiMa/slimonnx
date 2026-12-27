@@ -27,8 +27,9 @@ def results_dir(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPat
     chosen = request.config.getoption("--slimonnx-report-dir")
     if chosen is None:
         return tmp_path_factory.mktemp("slimonnx-stats")
-    output = chosen.expanduser().resolve()
-    if output.is_relative_to(Path(__file__).resolve().parents[1]):
-        raise ValueError("choose a fresh report directory outside the checkout")
+    from benchmark_utils import check_destination
+    from build_benchmarks import get_benchmarks_root
+
+    output = check_destination(chosen, get_benchmarks_root())
     output.mkdir(mode=0o700, parents=True)
     return output

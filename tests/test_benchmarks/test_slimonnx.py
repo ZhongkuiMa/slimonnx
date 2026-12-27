@@ -20,7 +20,9 @@ from benchmark_utils import (
     find_benchmarks,
     find_models,
     get_model_benchmark_name,
+    report_key,
 )
+from build_benchmarks import get_benchmarks_root
 from utils import load_onnx_model, load_test_inputs
 
 from slimonnx import get_preset
@@ -32,8 +34,7 @@ KNOWN_FAILURES: dict[str, str] = {}
 
 def get_benchmark_models():
     """Collect all models from vnncomp2024 benchmarks."""
-    test_dir = Path(__file__).parent
-    benchmarks_dir = test_dir / "vnncomp_benchmarks"
+    benchmarks_dir = get_benchmarks_root()
     benchmarks = find_benchmarks(str(benchmarks_dir))
     models = find_models(benchmarks, max_per_benchmark=20)
     return [str(m) for m in models]
@@ -160,7 +161,7 @@ def save_results_stats(
     :param mean_diff: Mean difference between original and optimized outputs.
 
     """
-    results_stats_path = reports / stats["benchmark"] / f"{Path(model_path).stem}.json"
+    results_stats_path = reports / report_key(Path(model_path))
     results_stats_path.parent.mkdir(parents=True, exist_ok=True)
 
     stats_data = {
@@ -244,6 +245,7 @@ def test_optimization_keeps_external_inputs_untouched(tmp_path: Path) -> None:
     """Use an isolated graph even when external benchmark inputs are unavailable."""
     sample = tmp_path / "vnncomp_benchmarks/tiny/onnx/small.onnx"
     sample.parent.mkdir(parents=True)
+    (sample.parent.parent / "instances.csv").write_text("onnx/small.onnx,query.vnnlib,1\n")
     helper = onnx.helper
     graph = helper.make_graph(
         [helper.make_node("Relu", ["x"], ["y"])],

@@ -2,36 +2,38 @@
 
 __docformat__ = "restructuredtext"
 
+import csv
+import os
 from pathlib import Path
+
+from build_benchmarks import corpus_member
 
 
 def read_instances_csv(benchmark_path: Path) -> list[tuple[str, str, str]]:
-    """Read instances.csv and return list of (model_path, vnnlib_path, timeout) tuples.
-
-    :param benchmark_path: Path to benchmark directory.
-
-    :return: List of (model_path, vnnlib_path, timeout) tuples
-    """
-    instances_csv = benchmark_path / "instances.csv"
-    if not instances_csv.exists():
+    """Read a single-model corpus, retaining the first physical row without a header."""
+    instances_csv = corpus_member(benchmark_path, "instances.csv")
+    if not instances_csv.is_file():
         return []
-
     instances = []
-    try:
-        with instances_csv.open() as f:
-            for line in f.readlines()[1:]:
-                line = line.strip()
-                if not line:
-                    continue
-                parts = line.split(",")
-                if len(parts) >= 2:
-                    model_path = parts[0].strip()
-                    vnnlib_path = parts[1].strip()
-                    timeout = parts[2].strip() if len(parts) >= 3 else "300"
-                    instances.append((model_path, vnnlib_path, timeout))
-    except OSError:
-        return []
-
+    with instances_csv.open(encoding="utf-8-sig", newline="") as stream:
+        for number, row in enumerate(csv.reader(stream)):
+            if not row or not any(part.strip() for part in row):
+                continue
+            model = row[0].strip()
+            if not number and model.lower() in {
+                "model",
+                "model_path",
+                "onnx",
+                "onnx_path",
+                "network",
+            }:
+                continue
+            if len(row) < 2:
+                raise ValueError(f"missing property in {instances_csv} row {number}")
+            prop = row[1].strip()
+            corpus_member(benchmark_path, model)
+            corpus_member(benchmark_path, prop)
+            instances.append((model, prop, row[2].strip() if len(row) >= 3 else "300"))
     return instances
 
 
@@ -116,6 +118,9 @@ def get_model_benchmark_name(model_path: Path, benchmarks_root: str = "vnncomp_b
 
     :return: Benchmark name
     """
+    for category in model_path.parents:
+        if (category / "instances.csv").is_file():
+            return category.name
     parts = model_path.parts
     try:
         bench_idx = parts.index(benchmarks_root)
@@ -128,46 +133,63 @@ def get_model_benchmark_name(model_path: Path, benchmarks_root: str = "vnncomp_b
 
 
 def get_model_relative_path(model_path: Path, benchmarks_root: Path) -> Path:
-    """Get model path relative to benchmarks root.
-
-    :param model_path: Full path to model file.
-
-    :param benchmarks_root: Path to benchmarks root directory.
-
-    :return: Relative path from benchmarks root
-    """
-    try:
-        return model_path.relative_to(benchmarks_root)
-    except ValueError:
-        return Path(model_path.name)
+    """Keep generated paths inside their destination even for untrusted CSV rows."""
+    relative = model_path.relative_to(benchmarks_root)
+    if len(relative.parts) < 2 or ".." in relative.parts:
+        raise ValueError(f"invalid relative model path: {relative}")
+    category = benchmarks_root / relative.parts[0]
+    corpus_member(category, str(Path(*relative.parts[1:])))
+    return relative
 
 
-def get_model_data_path(model_path: Path, benchmarks_root: Path) -> Path:
-    """Get corresponding data file path for a model.
+def model_key(model_path: Path, benchmarks_root: Path) -> Path:
+    """Keep the category and nested directories below an optional onnx folder."""
+    relative = get_model_relative_path(model_path, benchmarks_root)
+    category, *parts = relative.parts
+    if len(parts) > 1 and parts[0] == "onnx":
+        parts.pop(0)
+    return Path(category, *parts)
 
-    Preserves subdirectory structure from onnx/ to data/ directory.
-    For example:
-    - benchmarks/safenlp/onnx/medical/model.onnx
-    - benchmarks/safenlp/data/medical/model.npz
 
-    :param model_path: Path to model file.
+def report_key(model_path: Path) -> Path:
+    """Use the same category and nested directories for candidates and reviewed reports."""
+    category = get_benchmark_dir(model_path)
+    return model_key(model_path, category.parent).with_suffix(".json")
 
-    :param benchmarks_root: Path to benchmarks root directory.
 
-    :return: Path to data file (npz format)
-    """
-    rel_path = get_model_relative_path(model_path, benchmarks_root)
-    benchmark_name = get_model_benchmark_name(model_path)
-    benchmark_dir = benchmarks_root / benchmark_name
+def get_model_data_path(
+    model_path: Path, benchmarks_root: Path, *, data_root: Path | None = None
+) -> Path:
+    """Resolve a generated fixture or a read-only legacy input."""
+    key = model_key(model_path, benchmarks_root).with_suffix(".npz")
+    configured = os.environ.get("SLIMONNX_TEST_DATA_ROOT")
+    if data_root is None and not configured:
+        return Path(__file__).parents[1] / "data" / key.parts[0] / key.name
+    root = (data_root or Path(str(configured))).expanduser().resolve()
+    candidate = root / key
+    if not candidate.resolve().is_relative_to(root):
+        raise ValueError(f"test input escapes its root: {candidate}")
+    if data_root is None and not candidate.is_file():
+        raise FileNotFoundError(f"missing configured fixture: {candidate}")
+    return candidate
 
-    rel_to_benchmark = rel_path.relative_to(benchmark_name)
-    if rel_to_benchmark.parts[0] == "onnx":
-        subpath = Path(*rel_to_benchmark.parts[1:])
-    else:
-        subpath = rel_to_benchmark
 
-    data_path = benchmark_dir / "data" / subpath.parent / f"{model_path.stem}.npz"
-    return data_path
+def check_destination(path: Path, corpus: Path) -> Path:
+    """Require a new location outside all input and source directories."""
+    chosen = path.expanduser()
+    if chosen.exists(follow_symlinks=False):
+        raise FileExistsError(chosen)
+    output = chosen.resolve()
+    checkout = Path(__file__).resolve().parents[2]
+    if any((parent / ".git").exists() for parent in output.parents):
+        raise ValueError(f"output overlaps a checkout: {output}")
+    for protected in (checkout, corpus.resolve()):
+        if output.is_relative_to(protected) or any(
+            protected.exists() and part.exists() and part.samefile(protected)
+            for part in output.parents
+        ):
+            raise ValueError(f"output overlaps a protected directory: {protected}")
+    return output
 
 
 def get_benchmark_dir(onnx_path: str | Path, benchmarks_dir: str = "vnncomp_benchmarks") -> Path:

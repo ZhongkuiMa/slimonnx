@@ -1,65 +1,57 @@
 #!/usr/bin/env python3
-"""Build script to set up benchmarks symlink for slimonnx tests.
-
-This script creates a symlink from slimonnx/test/vnncomp_benchmarks
-to the actual benchmarks directory location.
-"""
+"""Validate an expanded benchmark root without modifying the checkout or corpus."""
 
 __docformat__ = "restructuredtext"
 
-import sys
+import argparse
+import os
+import shlex
 from pathlib import Path
 
 
-def setup_benchmarks_symlink() -> int:
-    """
-    Set up symlink to benchmarks directory.
+def get_benchmarks_root(path: Path | None = None, *, required: bool = False) -> Path:
+    """Resolve explicit inputs first and preserve read-only local discovery."""
+    configured = os.environ.get("VNNCOMP_EXPANDED_ROOT")
+    root = path or (
+        Path(configured) if configured else Path(__file__).with_name("vnncomp_benchmarks")
+    )
+    root = root.expanduser().resolve()
+    if not required and path is None and not configured:
+        return root
+    if not root.is_dir() or not any(
+        p.is_file() and not p.is_symlink() and not p.parent.is_symlink()
+        for p in root.glob("*/instances.csv")
+    ):
+        raise ValueError(f"expected expanded categories with instances.csv under {root}")
+    return root
 
-    :return: Exit code (0 for success, 1 for error)
-    """
-    # Get the tests directory (where this script is located)
-    tests_dir = Path(__file__).parent
 
-    # Target symlink path
-    symlink_path = tests_dir / "vnncomp_benchmarks"
+def corpus_member(category: Path, name: str) -> Path:
+    """Reject CSV entries and directory aliases that escape an input category."""
+    relative = Path(name)
+    path = category / relative
+    if (
+        not relative.parts
+        or relative.is_absolute()
+        or ".." in relative.parts
+        or category.is_symlink()
+        or not path.resolve().is_relative_to(category.resolve())
+    ):
+        raise ValueError(f"invalid benchmark member: {name!r}")
+    return path
 
-    # Find the benchmarks directory
-    # Resolve the historical VNN-LIB 1.0 corpus relative to the tests directory.
-    benchmarks_dir = (
-        tests_dir / ".." / ".." / ".." / "vnncomp_benchmarks" / "historical" / "1.0"
-    ).resolve()
 
-    if not benchmarks_dir.exists():
-        print(f"Error: Benchmarks directory not found at {benchmarks_dir}")
-        print("Please ensure vnncomp_benchmarks is cloned in the parent directory")
-        return 1
-
-    # Check if symlink/file already exists
-    if symlink_path.exists() or symlink_path.is_symlink():
-        if symlink_path.is_symlink():
-            current_target = symlink_path.resolve()
-            if current_target == benchmarks_dir:
-                print(f"Symlink already exists and points to correct location: {benchmarks_dir}")
-                return 0
-            print(f"Removing existing symlink pointing to {current_target}")
-            symlink_path.unlink()
-        else:
-            print(f"Removing existing file/directory: {symlink_path}")
-            if symlink_path.is_dir():
-                symlink_path.rmdir()
-            else:
-                symlink_path.unlink()
-
-    # Create the symlink
+def main() -> None:
+    """Print a reusable shell setting after validating the expanded directory."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--benchmarks-root", type=Path)
+    args = parser.parse_args()
     try:
-        symlink_path.symlink_to(benchmarks_dir)
-        print(f"Created symlink: {symlink_path} -> {benchmarks_dir}")
-        return 0
-    except OSError as e:
-        print(f"Error creating symlink: {e}")
-        print(f"Attempted to create: {symlink_path} -> {benchmarks_dir}")
-        return 1
+        root = get_benchmarks_root(args.benchmarks_root, required=True)
+    except (ValueError, OSError) as error:
+        parser.error(str(error))
+    print(f"export VNNCOMP_EXPANDED_ROOT={shlex.quote(str(root))}")
 
 
 if __name__ == "__main__":
-    sys.exit(setup_benchmarks_symlink())
+    main()
