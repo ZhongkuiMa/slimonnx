@@ -125,6 +125,7 @@ nested model paths. Use only fixtures from a trusted local run.
 
 ```bash
 python tests/test_benchmarks/build_benchmarks.py
+WORK=$(mktemp -d)
 python tests/test_benchmarks/build_test_data.py --output-dir "$WORK/slim-data"
 export SLIMONNX_TEST_DATA_ROOT="$WORK/slim-data"
 ```

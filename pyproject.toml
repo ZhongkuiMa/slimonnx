@@ -23,7 +23,7 @@ dependencies = [
     "onnx==1.24.0",
     "onnxruntime==1.32.0",
     "numpy==2.5.5",
-    "shapeonnx @ git+https://github.com/ZhongkuiMa/shapeonnx.git@4ab6ca8e622b7fbb6345a6b8f0c94c19fa69c07f",
+    "shapeonnx @ git+https://github.com/ZhongkuiMa/shapeonnx.git@6d59c60a0f91536481150ef97860de9536585af9",
 ]
 
 [project.optional-dependencies]
