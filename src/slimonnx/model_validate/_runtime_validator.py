@@ -55,15 +55,14 @@ def validate_with_onnxruntime(
     try:
         repo = Path(__file__).resolve().parents[3]
         root = os.environ.get("POVA_WORK_ROOT")
-        if not root and (repo / ".git").exists() and (repo.parent / ".gitmodules").is_file():
-            home = Path(os.environ.get("POVA_SCRATCH_ROOT") or repo.parent.parent / ".pova")
-            root = str(home / "work")
         directory = Path(root).expanduser() / "slimonnx" if root else None
+        if directory is None and (repo / ".git").exists():
+            directory = repo / "tmp"
         if directory is not None:
             if (
                 not directory.is_absolute()
                 or directory.resolve() != directory
-                or directory.is_relative_to(repo)
+                or (directory.is_relative_to(repo) and not directory.is_relative_to(repo / "tmp"))
             ):
                 raise ValueError(f"invalid validation scratch: {directory}")
             directory.mkdir(mode=0o700, parents=True, exist_ok=True)

@@ -66,6 +66,7 @@ Thumbs.db
 
 # === Logs and temporary files ===
 .tmp/
+/tmp/
 *.log
 *.tmp
 *.bak
