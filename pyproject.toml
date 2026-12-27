@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "slimonnx"
-version = "2026.12.2"
+version = "2026.12.3"
 description = "ONNX model optimization and simplification utilities"
 readme = "README.md"
 requires-python = ">=3.14"
@@ -23,7 +23,7 @@ dependencies = [
     "onnx==1.24.0",
     "onnxruntime==1.32.0",
     "numpy==2.5.5",
-    "shapeonnx @ git+https://github.com/ZhongkuiMa/shapeonnx.git@6d59c60a0f91536481150ef97860de9536585af9",
+    "shapeonnx @ git+https://github.com/ZhongkuiMa/shapeonnx.git@v2026.12.1",
 ]
 
 [project.optional-dependencies]
