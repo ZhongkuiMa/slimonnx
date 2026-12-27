@@ -253,10 +253,11 @@ class TestValidateWithOnnxRuntime:
     def test_validate_temp_file_cleanup(self, tmp_path, monkeypatch):
         """Each successful validation releases its model before returning."""
         model = create_simple_model()
-        monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+        monkeypatch.setenv("POVA_WORK_ROOT", str(tmp_path))
         for _ in range(3):
             assert validate_with_onnxruntime(model)["can_load"] is True
-            assert not list(tmp_path.glob("*.onnx"))
+            assert (tmp_path / "slimonnx").is_dir()
+            assert not list(tmp_path.rglob("*.onnx"))
 
     def test_validate_oserror_on_model_load(self):
         """Test OSError exception handling during model load (line 59)."""
@@ -303,18 +304,18 @@ class TestValidateWithOnnxRuntime:
             assert result["can_infer"] is False
             assert "Invalid value in model" in result["error"]
 
-    def test_validate_oserror_on_cleanup(self, tmp_path):
+    def test_validate_oserror_on_cleanup(self, tmp_path, monkeypatch):
         """A failed unlink warns without invalidating a successful load."""
         model = create_simple_model()
         with (
             tempfile.TemporaryDirectory(dir=tmp_path) as scratch,
-            mock.patch.object(tempfile, "tempdir", scratch),
             mock.patch.object(Path, "unlink", side_effect=OSError("Permission denied")),
         ):
+            monkeypatch.setenv("POVA_WORK_ROOT", scratch)
             with pytest.warns(UserWarning, match="Failed to remove temp file .*Permission denied"):
                 result = validate_with_onnxruntime(model)
             assert result["can_load"] is True
-            assert len(list(Path(scratch).glob("*.onnx"))) == 1
+            assert len(list((Path(scratch) / "slimonnx").glob("*.onnx"))) == 1
         assert not Path(scratch).exists()
 
     def test_validate_error_dict_structure_on_load_failure(self):

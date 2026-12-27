@@ -140,7 +140,7 @@ def generate_data_from_vnnlib(
         # Convert VNNLib to numpy using torchvnnlib
         from torchvnnlib import TorchVNNLIB
 
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=output_dir, prefix=".properties-") as tmpdir:
             converter = TorchVNNLIB(verbose=False, detect_fast_type=True, output_format="numpy")
             properties = Path(tmpdir) / "properties"
             converter.convert(str(vnnlib_path), str(properties))
