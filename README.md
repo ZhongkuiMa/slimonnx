@@ -63,9 +63,16 @@ print(result["validation"]["all_match"])
 
 ### Optimization Flags
 
-All flags default to `False` except `remove_dropout`. Four transforms always
-run: constant-to-initializer, self-Mul-to-Pow(2) canonicalization, Gemm
-normalization, and topological reordering.
+All flags default to `False` except `remove_dropout`. Each run converts constants to initializers,
+canonicalizes self-Mul squares, expands supported asymmetric spatial pads,
+normalizes Gemm and orders nodes topologically.
+
+Conv uses an explicit zero Pad. ConvTranspose crops the unpadded output with
+Slice unless `output_shape` controls the crop. With floor-mode windows,
+AveragePool can use zero Pad when it counts padding. Value-only MaxPool can
+repeat edges for undilated windows that meet the input. Other cases retain
+their native pads, including averages with variable divisors, index outputs
+and ceil-mode pools. Consumers must support those attributes or reject them.
 
 | Category | Flags |
 |----------|-------|
@@ -88,6 +95,7 @@ normalization, and topological reordering.
 | `SlimONNX.preprocess(onnx_path, target_opset, ...)` | Load, convert opset, and shape-infer a model |
 | `check_gemm_scales(nodes, initializers)` | Check Gemm scaling before normalization and raise `InexactGemmError` if exactness cannot be certified |
 | `evaluate_binary_arithmetic(node, initializers)` | Evaluate static Add, Sub, Mul, Div, MatMul or Pow operands, rejecting undefined integer quotients |
+| `expand_spatial_padding(nodes, initializers, *, reserved_names, opset)` | Return nodes with explicit boundaries and add generated integer controls to the initializer map |
 | `get_preset(benchmark_name, model_name)` | Get pre-tuned `OptimizationConfig` for a VNN-COMP benchmark |
 | `all_optimizations(has_batch_dim)` | Get `OptimizationConfig` with all flags enabled |
 

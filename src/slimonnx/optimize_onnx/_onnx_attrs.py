@@ -57,19 +57,6 @@ def scan_attrs(default_attrs: dict[str, Any], attrs: Iterable[AttributeProto]) -
     return result
 
 
-def check_pads_symmetric(pads: tuple[int, ...]) -> None:
-    """Verify that padding is symmetric.
-
-    :param pads: Padding tuple.
-    """
-    dims = len(pads) // 2
-    for i in range(dims):
-        if pads[i] != pads[i + dims]:
-            raise ValueError(
-                f"Asymmetric padding {pads} is not supported; start and end padding must be equal"
-            )
-
-
 def infer_kernel_defaults(attrs: dict[str, Any], kernel_shape: tuple[int, ...]) -> dict[str, Any]:
     """Infer default values for dilations, strides, and pads.
 
@@ -85,7 +72,9 @@ def infer_kernel_defaults(attrs: dict[str, Any], kernel_shape: tuple[int, ...]) 
     if attrs.get("strides") is None:
         attrs["strides"] = tuple([1] * kernel_dims)
     if attrs.get("pads") is None:
-        attrs["pads"] = tuple([0] * kernel_dims * 2)
+        attrs["pads"] = (0,) * (2 * kernel_dims)
+    elif len(attrs["pads"]) != 2 * kernel_dims or any(p < 0 for p in attrs["pads"]):
+        raise ValueError(f"Invalid pads for kernel {kernel_shape}: {attrs['pads']}")
     return attrs
 
 
@@ -128,7 +117,6 @@ def get_attrs_avgpool(node: NodeProto, initializers: dict[str, TensorProto]) -> 
         raise ValueError("AveragePool kernel_shape is required")
     validate_auto_pad(attrs["auto_pad"], "AveragePool")
     infer_kernel_defaults(attrs, attrs["kernel_shape"])
-    check_pads_symmetric(attrs["pads"])
     return attrs
 
 
@@ -182,7 +170,6 @@ def get_attrs_conv(node: NodeProto, initializers: dict[str, TensorProto]) -> dic
         attrs["kernel_shape"] = tuple(weight.dims[2:])
 
     infer_kernel_defaults(attrs, attrs["kernel_shape"])
-    check_pads_symmetric(attrs["pads"])
     return attrs
 
 
@@ -219,7 +206,6 @@ def get_attrs_conv_transpose(
     infer_kernel_defaults(attrs, attrs["kernel_shape"])
     if attrs["output_padding"] is None:
         attrs["output_padding"] = tuple([0] * len(attrs["kernel_shape"]))
-    check_pads_symmetric(attrs["pads"])
     return attrs
 
 
@@ -253,7 +239,6 @@ def get_attrs_maxpool(node: NodeProto, initializers: dict[str, TensorProto]) -> 
         raise ValueError(f"MaxPool with storage_order={attrs['storage_order']} is not supported")
     validate_auto_pad(attrs["auto_pad"], "MaxPool")
     infer_kernel_defaults(attrs, attrs["kernel_shape"])
-    check_pads_symmetric(attrs["pads"])
 
     if len(node.output) > 1:
         raise ValueError(f"MaxPool with {len(node.output)} outputs is not supported")

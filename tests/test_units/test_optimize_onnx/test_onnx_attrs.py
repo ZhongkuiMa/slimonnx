@@ -10,7 +10,6 @@ from _helpers import create_initializer
 from onnx import AttributeProto, TensorProto, helper, numpy_helper
 
 from slimonnx.optimize_onnx._onnx_attrs import (
-    check_pads_symmetric,
     get_attrs_argmax,
     get_attrs_batchnorm,
     get_attrs_cast,
@@ -132,33 +131,6 @@ class TestScanAttrs:
 
         with pytest.raises(NotImplementedError, match="Attribute missing with type 0"):
             scan_attrs({}, [attr])
-
-
-class TestCheckPadsSymmetric:
-    """Test check_pads_symmetric function."""
-
-    @pytest.mark.parametrize(
-        "pads",
-        [
-            pytest.param((1, 1), id="valid_1d"),
-            pytest.param((1, 2, 1, 2), id="valid_2d"),
-        ],
-    )
-    def test_accepts_symmetric_padding(self, pads):
-        """Test symmetric padding does not raise."""
-        check_pads_symmetric(pads)
-
-    @pytest.mark.parametrize(
-        "pads",
-        [
-            pytest.param((1, 2), id="asymmetric_1d"),
-            pytest.param((1, 2, 3, 4), id="asymmetric_2d"),
-        ],
-    )
-    def test_asymmetric_pads_raises(self, pads):
-        """Test asymmetric padding raises ValueError."""
-        with pytest.raises(ValueError, match="Asymmetric padding"):
-            check_pads_symmetric(pads)
 
 
 class TestInferKernelDefaults:
@@ -356,8 +328,8 @@ class TestGetAttrsConv:
         with pytest.raises(ValueError, match="auto_pad"):
             get_attrs_conv(node, initializers)
 
-    def test_asymmetric_pad_raises(self):
-        """Test Conv with asymmetric padding (unsupported)."""
+    def test_preserves_per_side_padding(self):
+        """Retain both spatial halves before canonicalization."""
         node = helper.make_node(
             "Conv",
             inputs=["X", "W"],
@@ -366,8 +338,7 @@ class TestGetAttrsConv:
             pads=[1, 2, 3, 4],
         )
         initializers: dict[str, Any] = {}
-        with pytest.raises(ValueError, match="Asymmetric padding"):
-            get_attrs_conv(node, initializers)
+        assert get_attrs_conv(node, initializers)["pads"] == (1, 2, 3, 4)
 
 
 class TestGetAttrsConvTranspose:

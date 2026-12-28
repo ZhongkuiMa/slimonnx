@@ -78,9 +78,14 @@ class TestGetAttrsAveragePool:
         ("node_kwargs", "match"),
         [
             pytest.param(
-                {"kernel_shape": [3, 3], "pads": [1, 2, 3, 4]},
-                "Asymmetric padding",
-                id="asymmetric_pads",
+                {"kernel_shape": [3, 3], "pads": [1, 2]},
+                "Invalid pads",
+                id="missing_pad_axes",
+            ),
+            pytest.param(
+                {"kernel_shape": [3, 3], "pads": [1, -1, 1, 0]},
+                "Invalid pads",
+                id="negative_pads",
             ),
             pytest.param(
                 {"kernel_shape": [3, 3], "auto_pad": "SAME_UPPER"},

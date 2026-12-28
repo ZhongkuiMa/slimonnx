@@ -24,6 +24,7 @@ def test_public_api_is_exact() -> None:
         "all_optimizations",
         "check_gemm_scales",
         "evaluate_binary_arithmetic",
+        "expand_spatial_padding",
         "get_preset",
     ]
 

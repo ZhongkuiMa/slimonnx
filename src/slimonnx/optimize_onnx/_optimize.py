@@ -39,6 +39,7 @@ from slimonnx.optimize_onnx._gemm_gemm import _fuse_gemm_gemm
 from slimonnx.optimize_onnx._mm_add import _fuse_matmul_add
 from slimonnx.optimize_onnx._name import _simplify_names
 from slimonnx.optimize_onnx._ordering import _reorder_by_strict_topological_order
+from slimonnx.optimize_onnx._padding import expand_spatial_padding
 from slimonnx.optimize_onnx._quantize import _canonicalize_quantization
 from slimonnx.optimize_onnx._redundant import _remove_redundant_operations
 from slimonnx.optimize_onnx._relu_relationship import _collapse_complementary_relu
@@ -456,6 +457,14 @@ def _optimize_with_config(
     nodes = convert_constant_to_initializer(nodes, initializers)
     protected_initializer_names = {value.name for value in model.graph.output}
     nodes = _canonicalize_self_mul(nodes, initializers, data_types, default_opset)
+    nodes = expand_spatial_padding(
+        nodes,
+        initializers,
+        reserved_names=graph_input_names
+        | protected_initializer_names
+        | {value.name for value in model.graph.value_info},
+        opset=default_opset,
+    )
     if config.canonicalize_quantization:
         nodes, initializers = _canonicalize_quantization(
             nodes,
